@@ -321,9 +321,17 @@ showcasesAdminRouter.get('/clothes-world/auto-icons', async (req, res) => {
   }
 });
 
-/** Массово: «Для кого» и/или бренд выбранным товарам. */
+/** Товары по артикулам (sku или артикул витрины) — для массовых действий по списку. */
+async function productsBySkus(skus: string[]) {
+  const list = [...new Set(skus.map((x) => x.trim()).filter(Boolean))];
+  if (!list.length) return [];
+  return prisma.product.findMany({ where: { OR: [{ sku: { in: list } }, { shopArticle: { in: list } }] } });
+}
+
+/** Массово: «Для кого» и/или бренд выбранным товарам (по id или по артикулам). */
 const clothesBulkSchema = z.object({
-  productIds: z.array(z.string().min(1)).min(1).max(1000),
+  productIds: z.array(z.string().min(1)).max(1000).optional(),
+  skus: z.array(z.string().trim().min(1).max(80)).max(1000).optional(),
   gender: z.enum(GENDERS).nullable().optional(),
   brand: z.string().trim().max(80).nullable().optional(),
 });
@@ -335,10 +343,44 @@ showcasesAdminRouter.post('/clothes-world/products/bulk', async (req, res) => {
     if (parsed.data.gender !== undefined) data.gender = parsed.data.gender;
     if (parsed.data.brand !== undefined) data.brand = parsed.data.brand || null;
     if (Object.keys(data).length === 0) return res.status(400).json({ error: 'Нечего менять: укажите «Для кого» или бренд' });
-    const r = await prisma.product.updateMany({ where: { id: { in: parsed.data.productIds } }, data });
-    res.json({ ok: true, updated: r.count });
+    const ids = new Set(parsed.data.productIds ?? []);
+    let notFound: string[] = [];
+    if (parsed.data.skus?.length) {
+      const found = await productsBySkus(parsed.data.skus);
+      found.forEach((p: any) => ids.add(p.id));
+      const known = new Set(found.flatMap((p: any) => [p.sku, p.shopArticle].filter(Boolean)));
+      notFound = [...new Set(parsed.data.skus.map((x) => x.trim()))].filter((x) => x && !known.has(x));
+    }
+    if (!ids.size) return res.status(400).json({ error: 'Товары не найдены', notFound });
+    const r = await prisma.product.updateMany({ where: { id: { in: [...ids] } }, data });
+    res.json({ ok: true, updated: r.count, notFound });
   } catch (err: any) {
     fail(res, req, err, 'Не удалось обновить товары');
+  }
+});
+
+/** Одежда для вешалки (массово): 3 фото без фона → товар по артикулу; режим «вешалка» + раздел. */
+const hangerBulkSchema = z.object({
+  sku: z.string().trim().min(1).max(80),
+  front: imageUrl,
+  side: imageUrl,
+  back: imageUrl,
+  gender: z.enum(GENDERS).optional(),
+});
+showcasesAdminRouter.post('/clothes-world/products/hanger', async (req, res) => {
+  try {
+    const parsed = hangerBulkSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: 'Нужны артикул и 3 фото', details: parsed.error.flatten() });
+    const [p] = await productsBySkus([parsed.data.sku]);
+    if (!p) return res.status(404).json({ error: `Товар с артикулом «${parsed.data.sku}» не найден — сначала загрузите его (Excel)` });
+    const { front, side, back, gender } = parsed.data;
+    const updated = await prisma.product.update({
+      where: { id: p.id },
+      data: { hanger: { front, side, back }, displayMode: 'hanger', ...(gender ? { gender } : {}) },
+    });
+    res.json({ ok: true, id: updated.id, name: updated.name });
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось сохранить фото вешалки');
   }
 });
 
@@ -607,7 +649,8 @@ showcasesAdminRouter.post('/:id/products/bulk', async (req, res) => {
  * мешает остальным. «В продаже» включается только для категории из списка разделов витрины.
  */
 showcasesAdminRouter.post('/:id/products/import', async (req, res) => {
-  const parsed = z.object({ rows: z.array(z.record(z.any())).min(1).max(MAX_IMPORT_BATCH) }).safeParse(req.body);
+  // gender — «Мир одежды»: все строки файла попадают в раздел (Женщины/Мужчины/Дети); бренд — из колонки «Бренд».
+  const parsed = z.object({ rows: z.array(z.record(z.any())).min(1).max(MAX_IMPORT_BATCH), gender: z.enum(GENDERS).optional() }).safeParse(req.body);
   if (!parsed.success) return bad(res, parsed);
   try {
     const showcase = await prisma.showcase.findUnique({ where: { id: req.params.id } });
@@ -632,6 +675,11 @@ showcasesAdminRouter.post('/:id/products/import', async (req, res) => {
     for (const { raw, n } of norm) {
       if (!n.ok) { out.errors.push({ row: rowNoOf(raw), sku: n.sku || String(raw.sku ?? ''), error: n.error }); continue; }
       const d = n.row;
+      const brandCell = typeof raw.brand === 'string' ? raw.brand.trim().slice(0, 80) : '';
+      const clothes: Record<string, unknown> = {
+        ...(parsed.data.gender ? { gender: parsed.data.gender } : {}),
+        ...(brandCell ? { brand: brandCell } : {}),
+      };
       try {
         const product = bySku.get(d.sku) ?? null;
         const needLink = !product || !linked.has(product.id);
@@ -657,6 +705,7 @@ showcasesAdminRouter.post('/:id/products/import', async (req, res) => {
               videoUrl: d.videoUrl,
               videos: d.videoUrl ? [d.videoUrl] : [],
               showcaseOnly: true,
+              ...clothes,
               ...(article ? { shopArticle: article } : {}),
             },
           });
@@ -667,6 +716,7 @@ showcasesAdminRouter.post('/:id/products/import', async (req, res) => {
             name: d.name, category: d.category, type: d.type,
             shopPrice: d.shopPrice, shopStock: d.shopStock, shopActive: active,
             ...(active ? { shopArchived: false } : {}),
+            ...clothes,
           };
           if (d.subcategory) data.subcategory = d.subcategory;
           if (d.shopOldPrice != null) data.shopOldPrice = d.shopOldPrice;

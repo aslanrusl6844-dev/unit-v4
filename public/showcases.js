@@ -10,7 +10,7 @@
 const scState = { list: [], q: '', current: null, editingNew: false, status: '', statusKind: '', wired: false, busy: false, loading: false, loadError: null };
 const scEsc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const scErr = (err) => (err && err.body && err.body.error) ? String(err.body.error) : String((err && err.message) || err);
-const scTypeName = (t) => (t === 'shop' ? 'Магазин' : t === 'market' ? 'Кнопка «Магазин у дома»' : t === 'clothes' ? 'Кнопка «Магазин одежды»' : 'Бренд');
+const scTypeName = (t) => (t === 'shop' ? 'Магазин' : t === 'market' ? 'Кнопка «Магазин у дома»' : t === 'clothes' ? 'Кнопка «Мир одежды»' : 'Бренд');
 
 function scRoot() { return document.getElementById('scRoot'); }
 
@@ -56,6 +56,8 @@ function scRender() {
   const hadSearchFocus = document.activeElement && document.activeElement.id === 'scSearch';
   root.innerHTML = scState.current || scState.editingNew ? scEditorHtml() : scListHtml();
   scTickerPreview();
+  // «Мир одежды» (type=clothes): свой редактор разделов — public/clothesWorld.js
+  if (document.getElementById('cwRoot') && typeof cwMount === 'function') cwMount();
   if (hadSearchFocus) {
     const el = document.getElementById('scSearch');
     if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -257,7 +259,7 @@ function scEditorHtml() {
     <p id="scStatus" class="panel__hint" style="color:${scState.statusKind === 'error' ? 'var(--loss)' : 'var(--text-muted)'}">${scEsc(scState.status)}</p>
     <form id="scForm" style="display:grid;gap:10px;max-width:640px">
       <label>Тип
-        <select id="scType"><option value="brand" ${c.type === 'brand' ? 'selected' : ''}>Бренд</option><option value="shop" ${c.type === 'shop' ? 'selected' : ''}>Магазин</option><option value="market" ${c.type === 'market' ? 'selected' : ''}>Кнопка «Магазин у дома» (открывает карту, товары не нужны)</option><option value="clothes" ${c.type === 'clothes' ? 'selected' : ''}>Кнопка «Магазин одежды» (вешалка + Мужское/Женское/Детское, товары не нужны)</option></select>
+        <select id="scType"><option value="brand" ${c.type === 'brand' ? 'selected' : ''}>Бренд</option><option value="shop" ${c.type === 'shop' ? 'selected' : ''}>Магазин</option><option value="market" ${c.type === 'market' ? 'selected' : ''}>Кнопка «Магазин у дома» (открывает карту, товары не нужны)</option><option value="clothes" ${c.type === 'clothes' ? 'selected' : ''}>Кнопка «Мир одежды» (разделы Женщины / Мужчины / Дети)</option></select>
       </label>
       <label>Название <input type="text" id="scTitle" maxlength="120" value="${scEsc(c.title)}" /></label>
       <label>Короткое описание <input type="text" id="scDescription" maxlength="500" value="${scEsc(c.description)}" /></label>
@@ -285,7 +287,7 @@ function scEditorHtml() {
       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="scPublished" ${c.published ? 'checked' : ''} /> Опубликована (видна в приложении)</label>
       <div><button type="submit" class="btn btn--accent" id="scSave">${isNew ? 'Создать' : 'Сохранить'}</button></div>
     </form>
-    ${isNew ? '<p class="panel__hint">Товары и подборки можно добавить после создания витрины.</p>' : scProductsHtml(c) + scCollectionsHtml(c)}`;
+    ${isNew ? '<p class="panel__hint">Товары и подборки можно добавить после создания витрины.</p>' : c.type === 'clothes' ? '<div id="cwRoot"></div>' : scProductsHtml(c) + scCollectionsHtml(c)}`;
 }
 
 function scProductRows(products, scope) {

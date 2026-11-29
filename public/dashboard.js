@@ -4301,6 +4301,7 @@ function openMyMarketProductCard(id) {
   mmHangerSet(p.hanger);
   mmDisplaySet(p.displayMode, p.shelfImage, p.hanger);
   mmSizesSet(p.sizes);
+  mmClothesSet(p.gender, p.brand);
   document.getElementById('mmVideosStatus').textContent = '';
   renderMyMarketQtyList();
   renderMyMarketDetailsList();
@@ -4327,6 +4328,7 @@ function closeMyMarketProductCard() {
   mmHangerSet(null);
   mmDisplaySet(null, null, null);
   mmSizesSet([]);
+  mmClothesSet(null, null);
   myMarketCardShowcaseLink = null;
   myMarketCardEditDone = null;
 }
@@ -4722,6 +4724,8 @@ async function saveMyMarketProductCard(e) {
     displayMode: mmDisplayMode,
     shelfImage: mmDisplayMode === 'shelf' ? (mmHanger.side || null) : null,
     sizes: mmSizesPayload(),
+    gender: (document.getElementById('mmGender') || {}).value || null,
+    brand: ((document.getElementById('mmBrand') || {}).value || '').trim() || null,
     shopActive,
     // Пользователь сам выбирал категорию/тип (или кликнул вариант) — это уже его
     // выбор: пометка «с названия» снимается, синк Ozon это больше не перезаписывает.
@@ -11912,6 +11916,24 @@ function mmSizesPayload() {
   const el = document.getElementById('mmSizes');
   if (!el) return [];
   return [...new Set(el.value.split(/[,;\/|\s]+/).map((x) => x.trim()).filter(Boolean))].slice(0, 20);
+}
+
+/** «Мир одежды» в карточке: для кого + бренд (подсказки — из списка брендов). */
+let mmBrandsLoaded = false;
+function mmClothesSet(gender, brand) {
+  const g = document.getElementById('mmGender');
+  const b = document.getElementById('mmBrand');
+  if (g) g.value = gender || '';
+  if (b) b.value = brand || '';
+  if (!mmBrandsLoaded) {
+    mmBrandsLoaded = true;
+    api('/shop-admin/showcases/clothes-world/brands')
+      .then((list) => {
+        const dl = document.getElementById('mmBrandList');
+        if (dl) dl.innerHTML = list.map((x) => `<option value="${String(x.name).replace(/"/g, '&quot;')}"></option>`).join('');
+      })
+      .catch(() => { mmBrandsLoaded = false; });
+  }
 }
 
 function mmSizesSet(list) {

@@ -871,6 +871,21 @@
                 <p class="panel__hint" style="margin-top:0">Покупатель выбирает размер перед «В корзину», размер виден в заказе. Пусто — товар без размеров.</p>
                 <div id="mmSizeQuick" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"></div>
                 <input id="mmSizes" type="text" placeholder="Например: S, M, L, XL или 44, 46, 48" style="width:100%" />
+                <h4 style="margin:18px 0 6px">«Мир одежды»</h4>
+                <p class="panel__hint" style="margin-top:0">В каком разделе показывать товар и какой бренд. Пусто — товар не попадает в «Мир одежды».</p>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+                  <label>Для кого
+                    <select id="mmGender" style="width:100%">
+                      <option value="">— не в «Мире одежды» —</option>
+                      <option value="women">Женщины</option>
+                      <option value="men">Мужчины</option>
+                      <option value="kids">Дети</option>
+                      <option value="unisex">Унисекс (и женщинам, и мужчинам)</option>
+                    </select>
+                  </label>
+                  <label>Бренд <input id="mmBrand" type="text" maxlength="80" list="mmBrandList" placeholder="Например: Nike" style="width:100%" /></label>
+                </div>
+                <datalist id="mmBrandList"></datalist>
               </div>
 
               <!-- ---- Превью ---- -->
@@ -2022,5 +2037,6 @@
 <script src="/dashboard.js"></script>
 <script src="/geomap.js"></script>
 <script src="/showcases.js"></script>
+<script src="/clothesWorld.js"></script>
 </body>
 </html>
