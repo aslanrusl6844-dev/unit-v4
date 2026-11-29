@@ -144,6 +144,9 @@ export function toShopProduct(p: any) {
     shelfImage: resolveDisplayMode(p) === 'shelf' ? p.shelfImage : null,
     // Размеры одежды (S, M, L…): приложение просит выбрать размер перед «В корзину».
     sizes: Array.isArray(p.sizes) ? p.sizes : [],
+    // «Мир одежды»: раздел (women/men/kids/unisex) и бренд; не задано — null.
+    gender: p.gender ?? null,
+    brand: p.brand ?? null,
   };
 }
 

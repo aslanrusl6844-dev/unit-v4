@@ -228,6 +228,10 @@ model Product {
   displayMode     String?
   // Фото для полочки (обувь сбоку, без фона).
   shelfImage      String?
+  // «Мир одежды»: для кого товар — women / men / kids / unisex (null — не задано).
+  gender          String?
+  // Бренд товара (название из списка ClothesBrand, свободный текст тоже допустим).
+  brand           String?
   videos          String[]  @default([]) // до 3 видео товара (URL mp4/webm), порядок важен
   showcaseOnly    Boolean   @default(false) // товар создан внутри витрины: в общий каталог My Market не попадает, виден только в витринах, куда привязан
   // Себестоимость именно для витрины My Market — отдельно от общей
@@ -1038,6 +1042,8 @@ model Showcase {
   tickerSize  Int?     // размер шрифта строки, sp (8–60; пусто → 20)
   published   Boolean  @default(false) // опубликована ли в приложении
   sortOrder   Int      @default(0)
+  // Настройки «Мира одежды» (type=clothes): разделы Женщины/Мужчины/Дети — баннеры, иконки каталога, акции, «в тренде».
+  config      Json?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -1424,4 +1430,15 @@ model OzonBotMessage {
   createdAt DateTime @default(now())
 
   @@index([chatId, createdAt])
+}
+
+// Бренды «Мира одежды»: название, логотип и описание — показываются под вешалкой в категории.
+model ClothesBrand {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  logoUrl     String?
+  description String?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }

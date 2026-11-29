@@ -5,6 +5,7 @@ import { logger } from '../utils/logger';
 import { mapDbError } from './showcases.errors';
 import { MAX_SHOWCASE_VIDEOS, parseVideos } from '../services/productExtras';
 import { bigBannerItemsOf } from '../services/showcaseBanners';
+import { CLOTHES_SECTIONS, SECTION_TITLES, inSection, readClothesConfig, topSkus } from '../services/clothesWorld';
 import {
   SHOP_VISIBLE_IN_SHOWCASE_WHERE,
   toShopProduct,
@@ -110,6 +111,61 @@ showcasesRouter.get('/', async (req, res) => {
     const mapped = mapDbError(err);
     if (mapped) return res.status(mapped.status === 404 ? 500 : mapped.status).json(mapped.body);
     res.status(500).json({ error: 'Не удалось получить витрины' });
+  }
+});
+
+/**
+ * «Мир одежды» (витрина type=clothes): разделы Женщины / Мужчины / Дети.
+ * Отдаёт настройки разделов (баннеры, иконки, акции), «в тренде», бренды с описанием
+ * и все видимые товары с заданным «Для кого» — вешалку, бренды и карточки категории
+ * приложение собирает из них само. ВАЖНО: объявлен раньше '/:id'.
+ */
+showcasesRouter.get('/clothes-world', async (_req, res) => {
+  try {
+    const showcase: any = await prisma.showcase.findFirst({
+      where: { type: 'clothes', published: true },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    });
+    const cfg = readClothesConfig(showcase?.config);
+    const rows: any[] = await prisma.product.findMany({
+      where: { AND: [SHOP_VISIBLE_IN_SHOWCASE_WHERE, { gender: { not: null } }] },
+      orderBy: { updatedAt: 'desc' },
+      take: 800,
+    });
+    const withArticles: any[] = await Promise.all(rows.map((r) => ensureShopArticle(r)));
+    const statsMap = await getReviewStatsMap(withArticles);
+    const variantsMap = await getProductVariantsMap(withArticles);
+    const products = withArticles.map((p) => ({ ...toShopProduct(p), ...statsMap.get(p.id), variants: variantsMap.get(p.id) }));
+    const brands = await prisma.clothesBrand.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
+
+    // «Сейчас в тренде» (авто): самые заказываемые за 30 дней; не хватает — новые товары раздела.
+    const since = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+    const orders = await prisma.shopOrder.findMany({ where: { createdAt: { gte: since }, status: { not: 'cancelled' } }, select: { items: true }, take: 3000 });
+    const top = topSkus(orders.map((o: any) => o.items), 200);
+
+    const sections: Record<string, any> = {};
+    for (const key of CLOTHES_SECTIONS) {
+      const c = cfg[key];
+      const mine = products.filter((p: any) => inSection(p.gender, key));
+      const skus = new Set(mine.map((p: any) => p.sku));
+      let trending: string[] =
+        c.trending.mode === 'manual' ? c.trending.skus.filter((s) => skus.has(s)) : top.filter((s) => skus.has(s));
+      if (trending.length < 6) for (const p of mine) if (trending.length < 12 && !trending.includes(p.sku)) trending.push(p.sku);
+      trending = trending.slice(0, 20);
+      sections[key] = { title: SECTION_TITLES[key], banners: c.banners, icons: c.icons, promos: c.promos, trending };
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      title: showcase?.title ?? 'Мир одежды',
+      sections,
+      brands: brands.map((b: any) => ({ name: b.name, logoUrl: b.logoUrl ?? null, description: b.description ?? null })),
+      products,
+    });
+  } catch (err: any) {
+    logger.error({ err }, '[Showcases API] GET /clothes-world упал');
+    const mapped = mapDbError(err);
+    if (mapped) return res.status(mapped.status === 404 ? 500 : mapped.status).json(mapped.body);
+    res.status(500).json({ error: 'Не удалось загрузить «Мир одежды»' });
   }
 });
 
