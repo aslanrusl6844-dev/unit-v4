@@ -7,6 +7,7 @@ import { BANNER_TEXT_COLORS, MAX_LINE_SIZE, MIN_LINE_SIZE, resolveBigBannerWrite
 import { showcaseVideosSchema } from '../services/productExtras';
 import { MAX_IMPORT_BATCH, mergeVideos, normalizeImportRow, resolveActive } from '../services/showcaseImport';
 import { maybeGenerateShopArticle } from '../services/shopArticle';
+import { CLOTHES_SECTIONS, GENDERS, autoIcons, clothesConfigSchema, readClothesConfig } from '../services/clothesWorld';
 
 /**
  * Подбаннерные витрины — АДМИНИСТРАТИВНАЯ часть. Путь: /api/shop-admin/showcases/...
@@ -256,6 +257,142 @@ showcasesAdminRouter.put('/order', async (req, res) => {
     res.json({ ok: true });
   } catch (err: any) {
     fail(res, req, err, 'Не удалось изменить порядок витрин');
+  }
+});
+
+// ---------------------------------------------------------------------------
+// «Мир одежды»: настройки разделов, бренды, «Для кого»/бренд у товаров.
+// ВАЖНО: объявлены раньше '/:id'.
+// ---------------------------------------------------------------------------
+async function clothesShowcase() {
+  return prisma.showcase.findFirst({ where: { type: 'clothes' }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] });
+}
+
+/** Настройки разделов + сколько товаров в каждом. */
+showcasesAdminRouter.get('/clothes-world/config', async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const s: any = await clothesShowcase();
+    if (!s) return res.status(404).json({ error: 'Сначала создайте витрину типа «Магазин одежды»' });
+    const groups = await prisma.product.groupBy({ by: ['gender'], where: { gender: { not: null } }, _count: { _all: true } });
+    const counts: Record<string, number> = {};
+    for (const g of groups as any[]) counts[g.gender] = g._count._all;
+    res.json({ showcaseId: s.id, title: s.title, sections: readClothesConfig(s.config), counts });
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось загрузить настройки «Мира одежды»');
+  }
+});
+
+showcasesAdminRouter.put('/clothes-world/config', async (req, res) => {
+  try {
+    const parsed = clothesConfigSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: 'Проверьте поля раздела', details: parsed.error.flatten() });
+    const s: any = await clothesShowcase();
+    if (!s) return res.status(404).json({ error: 'Сначала создайте витрину типа «Магазин одежды»' });
+    // Раздел, который не прислали, остаётся как был.
+    const merged = { sections: { ...readClothesConfig(s.config), ...parsed.data.sections } };
+    await prisma.showcase.update({ where: { id: s.id }, data: { config: merged as any } });
+    res.json({ ok: true, sections: merged.sections });
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось сохранить «Мир одежды»');
+  }
+});
+
+/** Иконки «Заполнить автоматически»: группы категория+вид из товаров раздела. */
+showcasesAdminRouter.get('/clothes-world/auto-icons', async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const sec = String(req.query.section ?? '');
+    if (!(CLOTHES_SECTIONS as readonly string[]).includes(sec)) return res.status(400).json({ error: 'section: women / men / kids' });
+    const genders = sec === 'kids' ? ['kids'] : [sec, 'unisex'];
+    const rows: any[] = await prisma.product.findMany({
+      where: { gender: { in: genders } },
+      select: { category: true, type: true, images: true, hanger: true, shelfImage: true, displayMode: true },
+      take: 2000,
+    });
+    const items = rows.map((p) => {
+      let img: string | null = (p.hanger && typeof p.hanger === 'object' && (p.hanger as any).front) || p.shelfImage || null;
+      if (!img) { try { img = JSON.parse(p.images || '[]')[0] ?? null; } catch { img = null; } }
+      return { category: p.category, type: p.type, image: img, shoes: p.displayMode === 'shelf' };
+    });
+    res.json(autoIcons(items));
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось собрать иконки');
+  }
+});
+
+/** Массово: «Для кого» и/или бренд выбранным товарам. */
+const clothesBulkSchema = z.object({
+  productIds: z.array(z.string().min(1)).min(1).max(1000),
+  gender: z.enum(GENDERS).nullable().optional(),
+  brand: z.string().trim().max(80).nullable().optional(),
+});
+showcasesAdminRouter.post('/clothes-world/products/bulk', async (req, res) => {
+  try {
+    const parsed = clothesBulkSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: 'Выберите товары', details: parsed.error.flatten() });
+    const data: Record<string, any> = {};
+    if (parsed.data.gender !== undefined) data.gender = parsed.data.gender;
+    if (parsed.data.brand !== undefined) data.brand = parsed.data.brand || null;
+    if (Object.keys(data).length === 0) return res.status(400).json({ error: 'Нечего менять: укажите «Для кого» или бренд' });
+    const r = await prisma.product.updateMany({ where: { id: { in: parsed.data.productIds } }, data });
+    res.json({ ok: true, updated: r.count });
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось обновить товары');
+  }
+});
+
+/** Товары раздела (для вкладки «Товары раздела»). */
+showcasesAdminRouter.get('/clothes-world/products', async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const g = String(req.query.gender ?? '');
+    if (!(GENDERS as readonly string[]).includes(g)) return res.status(400).json({ error: 'gender: women / men / kids / unisex' });
+    const rows = await prisma.product.findMany({ where: { gender: g }, orderBy: { updatedAt: 'desc' }, take: 1000 });
+    res.json(rows.map((p: any) => ({ ...productBrief(p), gender: p.gender, brand: p.brand ?? null, displayMode: p.displayMode ?? null })));
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось загрузить товары раздела');
+  }
+});
+
+const brandSchema = z.object({
+  name: z.string().trim().min(1, 'Название бренда').max(80),
+  logoUrl: imageUrl.nullable().optional(),
+  description: z.string().trim().max(1000).nullable().optional(),
+  sortOrder: z.number().int().min(0).max(10000).optional(),
+});
+showcasesAdminRouter.get('/clothes-world/brands', async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await prisma.clothesBrand.findMany({ orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }));
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось загрузить бренды');
+  }
+});
+showcasesAdminRouter.post('/clothes-world/brands', async (req, res) => {
+  try {
+    const parsed = brandSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: 'Проверьте бренд', details: parsed.error.flatten() });
+    res.json(await prisma.clothesBrand.create({ data: parsed.data as any }));
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось добавить бренд');
+  }
+});
+showcasesAdminRouter.put('/clothes-world/brands/:brandId', async (req, res) => {
+  try {
+    const parsed = brandSchema.partial().safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: 'Проверьте бренд', details: parsed.error.flatten() });
+    res.json(await prisma.clothesBrand.update({ where: { id: req.params.brandId }, data: parsed.data as any }));
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось сохранить бренд');
+  }
+});
+showcasesAdminRouter.delete('/clothes-world/brands/:brandId', async (req, res) => {
+  try {
+    await prisma.clothesBrand.delete({ where: { id: req.params.brandId } });
+    res.json({ ok: true });
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось удалить бренд');
   }
 });
 
