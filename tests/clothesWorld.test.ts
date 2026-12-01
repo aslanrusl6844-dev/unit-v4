@@ -65,3 +65,17 @@ test('мир одежды: «в тренде» считает штуки и те
   ]);
   assert.deepEqual(top, ['B', 'A']);
 });
+
+test('мир одежды: заготовка иконок не дублирует «Толстовка» и «Обувь»', async () => {
+  const { withPresetIcons } = await import('../src/services/clothesWorld');
+  const mine = [
+    { id: 'a', title: 'Обувь', img: null, category: 'Обувь', type: null, page: 'shoes' as const, banners: [] },
+    { id: 'b', title: 'Толстовка', img: null, category: 'Мужская одежда', type: 'Толстовка', page: 'list' as const, banners: [] },
+  ];
+  const out = withPresetIcons('men', mine);
+  assert.equal(out[0].id, 'a');
+  assert.equal(out.filter((i) => /обувь/i.test(i.title)).length, 1);
+  assert.equal(out.filter((i) => /толстовк/i.test(i.title)).length, 1);
+  assert.ok(out.some((i) => i.title === 'Брюки' && i.type?.includes('Штаны')));
+  assert.equal(withPresetIcons('men', out).length, out.length);
+});

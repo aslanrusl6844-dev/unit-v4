@@ -7,7 +7,7 @@ import { BANNER_TEXT_COLORS, MAX_LINE_SIZE, MIN_LINE_SIZE, resolveBigBannerWrite
 import { showcaseVideosSchema } from '../services/productExtras';
 import { MAX_IMPORT_BATCH, mergeVideos, normalizeImportRow, resolveActive } from '../services/showcaseImport';
 import { maybeGenerateShopArticle } from '../services/shopArticle';
-import { CLOTHES_SECTIONS, GENDERS, autoIcons, clothesConfigSchema, readClothesConfig } from '../services/clothesWorld';
+import { CLOTHES_SECTIONS, GENDERS, autoIcons, clothesConfigSchema, readClothesConfig, withPresetIcons } from '../services/clothesWorld';
 
 /**
  * Подбаннерные витрины — АДМИНИСТРАТИВНАЯ часть. Путь: /api/shop-admin/showcases/...
@@ -318,6 +318,24 @@ showcasesAdminRouter.get('/clothes-world/auto-icons', async (req, res) => {
     res.json(autoIcons(items));
   } catch (err: any) {
     fail(res, req, err, 'Не удалось собрать иконки');
+  }
+});
+
+/** «Заготовить стандартные иконки»: добавляет к разделу недостающие (Платья, Брюки, …) и сохраняет. */
+showcasesAdminRouter.post('/clothes-world/preset-icons', async (req, res) => {
+  try {
+    const sec = String(req.body?.section ?? '');
+    if (!(CLOTHES_SECTIONS as readonly string[]).includes(sec)) return res.status(400).json({ error: 'section: women / men / kids' });
+    const s: any = await clothesShowcase();
+    if (!s) return res.status(404).json({ error: 'Сначала создайте витрину типа «Магазин одежды»' });
+    const sections = readClothesConfig(s.config);
+    const key = sec as (typeof CLOTHES_SECTIONS)[number];
+    const before = sections[key].icons.length;
+    sections[key] = { ...sections[key], icons: withPresetIcons(key, sections[key].icons) };
+    await prisma.showcase.update({ where: { id: s.id }, data: { config: { sections } as any } });
+    res.json({ ok: true, added: sections[key].icons.length - before, sections });
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось заготовить иконки');
   }
 });
 
