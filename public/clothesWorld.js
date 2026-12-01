@@ -103,21 +103,29 @@ function cwIconsHtml() {
         <span data-cw="i-img" data-i="${i}" title="Сменить картинку" style="cursor:pointer">${cwImg(ic.img, 52, 52)}</span>
         <input type="text" maxlength="30" value="${scEsc(ic.title)}" data-cw-f="icons|${i}|title" placeholder="Название" style="width:130px" />
         <input type="text" maxlength="80" value="${scEsc(ic.category || '')}" data-cw-f="icons|${i}|category" placeholder="Категория товара" style="width:170px" />
-        <input type="text" maxlength="80" value="${scEsc(ic.type || '')}" data-cw-f="icons|${i}|type" placeholder="Вид (пусто — вся категория)" style="width:190px" />
+        <input type="text" value="${scEsc(ic.type || '')}" data-cw-f="icons|${i}|type" placeholder="Вид (пусто — вся категория)" maxlength="200" style="width:190px" />
         <select data-cw-f="icons|${i}|page">
           <option value="list" ${ic.page !== 'shoes' ? 'selected' : ''}>Страница: вешалка + карточки</option>
           <option value="shoes" ${ic.page === 'shoes' ? 'selected' : ''}>Страница: полки обуви</option>
         </select>
         <button type="button" class="btn btn--ghost" data-cw="i-up" data-i="${i}" ${i === 0 ? 'disabled' : ''}>↑</button>
         <button type="button" class="btn btn--ghost" data-cw="i-down" data-i="${i}" ${i === icons.length - 1 ? 'disabled' : ''}>↓</button>
-        <button type="button" class="btn btn--ghost" data-cw="i-open" data-i="${i}">${open ? 'Свернуть' : `Баннеры страницы (${(ic.banners || []).length})`}</button>
+        <button type="button" class="btn btn--ghost" data-cw="i-open" data-i="${i}">${open ? 'Свернуть' : `Страница иконки (${(ic.promos || []).length + (ic.banners || []).length + (ic.banners2 || []).length})`}</button>
         <button type="button" class="btn btn--ghost" data-cw="i-del" data-i="${i}">Удалить</button>
       </div>
-      ${open ? `<div style="margin:8px 0 0 60px"><div class="panel__hint">Баннеры сверху страницы «${scEsc(ic.title)}»:</div>${cwBannerListHtml(`icon:${i}`, ic.banners || [], false)}</div>` : ''}
+      ${open ? `<div style="margin:8px 0 0 60px">
+        <p class="panel__hint" style="margin:0 0 6px">Страница «${scEsc(ic.title)}» сверху вниз: акции → реклама → вешалка → бренды → баннер-акция → товары в 2 колонки.</p>
+        <div class="panel__hint" style="font-weight:700">Акции (маленькие плашки в самом верху, листаются):</div>${cwBannerListHtml(`icon:${i}:promos`, ic.promos || [], false)}
+        <div class="panel__hint" style="font-weight:700;margin-top:10px">Рекламный баннер (во всю ширину):</div>${cwBannerListHtml(`icon:${i}`, ic.banners || [], false)}
+        <div class="panel__hint" style="font-weight:700;margin-top:10px">Баннер-акция после брендов:</div>${cwBannerListHtml(`icon:${i}:banners2`, ic.banners2 || [], false)}
+        <label style="display:flex;gap:6px;align-items:center;margin-top:4px"><input type="checkbox" data-cw-auto2="${i}" ${ic.banners2Auto ? 'checked' : ''} /> Листать этот баннер сам</label>
+        <p class="panel__hint" style="margin-top:8px">Вид товара: можно несколько написаний через запятую — «Брюки, Брюк, Штаны».</p>
+      </div>` : ''}
     </div>`;
   }).join('');
   return `${rows || '<p class="panel__hint" style="margin:4px 0">Иконок нет — нажмите «Заполнить автоматически» или добавьте вручную.</p>'}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+      <button type="button" class="btn btn--ghost" data-cw="i-preset">📋 Заготовить стандартные иконки</button>
       <button type="button" class="btn btn--ghost" data-cw="i-auto">✨ Заполнить автоматически</button>
       <button type="button" class="btn btn--ghost" data-cw="i-add" ${icons.length >= 40 ? 'disabled' : ''}>+ Иконка</button>
     </div>`;
@@ -226,9 +234,11 @@ function cwRender() {
 function cwListAt(path) {
   const s = cwSec();
   if (path.startsWith('icon:')) {
-    const ic = s.icons[Number(path.slice(5))];
-    if (!ic.banners) ic.banners = [];
-    return ic.banners;
+    // icon:<i> — баннеры страницы; icon:<i>:promos / icon:<i>:banners2 — плашки акций и баннер после брендов
+    const [, idx, key = 'banners'] = path.split(':');
+    const ic = s.icons[Number(idx)];
+    if (!ic[key]) ic[key] = [];
+    return ic[key];
   }
   return s[path];
 }
@@ -246,6 +256,7 @@ function cwInput(e) {
 function cwChange(e) {
   const t = e.target;
   if (t.dataset.cwF) { cwApplyField(t.dataset.cwF, t.value, true); return; }
+  if (t.matches('[data-cw-auto2]')) { cwSec().icons[Number(t.dataset.cwAuto2)].banners2Auto = t.checked; cwTouch(); return; }
   if (t.matches('[data-cw-trend]')) { cwSec().trending.mode = t.value; cwTouch(); cwRender(); return; }
   if (t.id === 'cwXlsx' && t.files[0]) cwImportExcel(t.files[0]);
   if (t.id === 'cwHangerFiles' && t.files.length) cwHangerBulk([...t.files]);
@@ -330,6 +341,14 @@ async function cwClick(e) {
       if (!file) return;
       cwStatus('Загружаю картинку…');
       s.icons[i].img = await uploadMyMarketFile(file); cwTouch(); cwStatus(''); return cwRender();
+    }
+    if (a === 'i-preset') {
+      if (cw.dirty && !(await cwSave())) return;
+      cwStatus('Добавляю стандартные иконки…');
+      const r = await api(`${CW_BASE}/preset-icons`, { method: 'POST', body: JSON.stringify({ section: cw.sec }) });
+      cw.sections = r.sections; cw.dirty = false;
+      cwRender();
+      return cwStatus(r.added ? `Добавлено иконок: ${r.added}. Свои картинки можно поставить, нажав на кружок.` : 'Все стандартные иконки уже есть', 'ok');
     }
     if (a === 'i-auto') {
       if (s.icons.length && !confirm('Заменить текущие иконки собранными из товаров раздела? Баннеры страниц иконок пропадут.')) return;
