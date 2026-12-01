@@ -11,7 +11,7 @@
 // ---------------------------------------------------------------------
 const CW_SECTIONS = [['women', 'Женщины'], ['men', 'Мужчины'], ['kids', 'Дети']];
 const CW_BASE = '/shop-admin/showcases/clothes-world';
-const cw = { sec: 'women', sections: null, counts: {}, brands: [], products: [], status: '', kind: '', busy: false, openIcon: null, dirty: false, loadErr: null, editBrand: null };
+const cw = { saveTimer: null, saving: false, saveAgain: false, sec: 'women', sections: null, counts: {}, brands: [], products: [], status: '', kind: '', busy: false, openIcon: null, dirty: false, loadErr: null, editBrand: null };
 
 function cwEl() { return document.getElementById('cwRoot'); }
 function cwSec() { return cw.sections ? cw.sections[cw.sec] : null; }
@@ -31,6 +31,8 @@ async function cwMount() {
     root.addEventListener('click', cwClick);
     root.addEventListener('change', cwChange);
     root.addEventListener('input', cwInput);
+    // Ушли со страницы раньше автосохранения — браузер переспросит.
+    window.addEventListener('beforeunload', (e) => { if (cw.dirty) { e.preventDefault(); e.returnValue = ''; } });
   }
   if (!cw.sections) await cwLoad();
   else cwRender();
@@ -199,8 +201,8 @@ function cwRender() {
     </div>
     <p id="cwStatus" class="panel__hint" style="min-height:18px;color:${cw.kind === 'error' ? 'var(--loss)' : cw.kind === 'ok' ? 'var(--profit)' : 'var(--text-muted)'}">${scEsc(cw.status)}</p>
     <div style="position:sticky;top:0;z-index:2;background:var(--surface, #fff);padding:6px 0;display:flex;gap:8px;align-items:center">
-      <button type="button" class="btn btn--accent" data-cw="save" ${cw.busy ? 'disabled' : ''}>Сохранить раздел «${secTitle}»</button>
-      ${cw.dirty ? '<span class="panel__hint" style="margin:0;color:var(--loss)">есть несохранённые изменения</span>' : ''}
+      <button type="button" class="btn btn--accent" data-cw="save">Сохранить раздел «${secTitle}»</button>
+      <span id="cwDirty" class="panel__hint" style="margin:0;color:${cw.dirty ? 'var(--loss)' : 'var(--text-muted)'}">${cw.dirty ? 'сохраняю…' : 'изменения сохраняются сами'}</span>
     </div>
     ${cwBox('1. Баннеры сверху', 'Большая карусель. Можно указать, какую страницу открывает баннер.', cwBannerListHtml('banners', s.banners, true))}
     ${cwBox('2. Иконки каталога', 'Круглые иконки в 2 ряда, листаются влево. Каждая открывает свою страницу (категория + вид товара). Нажмите на картинку, чтобы сменить её.', cwIconsHtml())}
@@ -237,14 +239,14 @@ function cwInput(e) {
   if (f && e.target.tagName === 'INPUT') cwApplyField(f, e.target.value, false);
   if (e.target.matches('[data-cw-trend-skus]')) {
     cwSec().trending.skus = e.target.value.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean).slice(0, 30);
-    cw.dirty = true;
+    cwTouch();
   }
 }
 
 function cwChange(e) {
   const t = e.target;
   if (t.dataset.cwF) { cwApplyField(t.dataset.cwF, t.value, true); return; }
-  if (t.matches('[data-cw-trend]')) { cwSec().trending.mode = t.value; cw.dirty = true; cwRender(); return; }
+  if (t.matches('[data-cw-trend]')) { cwSec().trending.mode = t.value; cwTouch(); cwRender(); return; }
   if (t.id === 'cwXlsx' && t.files[0]) cwImportExcel(t.files[0]);
   if (t.id === 'cwHangerFiles' && t.files.length) cwHangerBulk([...t.files]);
 }
@@ -257,7 +259,7 @@ function cwApplyField(f, value, rerender) {
   if (key === 'target') item.target = value ? { iconId: value } : null;
   else if (key === 'category' || key === 'type') item[key] = value.trim() || null;
   else item[key] = value;
-  cw.dirty = true;
+  cwTouch();
   if (rerender) cwRender();
 }
 
@@ -288,53 +290,53 @@ async function cwClick(e) {
   try {
     if (a === 'reload') return cwLoad();
     if (a === 'sec') {
-      if (cw.dirty && !confirm('В разделе есть несохранённые изменения. Перейти без сохранения?')) return;
-      if (cw.dirty) await cwLoad();
+      // Несохранённое — сначала дописываем на сервер, потом переключаем раздел.
+      if (cw.dirty && !(await cwSave())) return;
       cw.sec = b.dataset.sec; cw.openIcon = null; cw.dirty = false; cwStatus('');
       return cwLoadProducts();
     }
     if (a === 'save') return cwSave();
     // баннеры
-    if (a === 'b-up' || a === 'b-down') { cwMove(cwListAt(path), i, a === 'b-up' ? -1 : 1); cw.dirty = true; return cwRender(); }
-    if (a === 'b-del') { cwListAt(path).splice(i, 1); cw.dirty = true; return cwRender(); }
+    if (a === 'b-up' || a === 'b-down') { cwMove(cwListAt(path), i, a === 'b-up' ? -1 : 1); cwTouch(); return cwRender(); }
+    if (a === 'b-del') { cwListAt(path).splice(i, 1); cwTouch(); return cwRender(); }
     if (a === 'b-url') {
       const inp = cwEl().querySelector(`[data-cw-url="${path}"]`);
       const url = (inp && inp.value.trim()) || '';
       if (!/^https?:\/\/\S+$/i.test(url)) return cwStatus('Ссылка должна начинаться с http:// или https://', 'error');
-      cwListAt(path).push({ img: url, title: '', target: null }); cw.dirty = true; return cwRender();
+      cwListAt(path).push({ img: url, title: '', target: null }); cwTouch(); return cwRender();
     }
     if (a === 'b-file') {
       const [file] = await cwPickFile('image/jpeg,image/png,image/webp');
       if (!file) return;
       cwStatus('Загружаю картинку…');
       const url = await uploadMyMarketFile(file);
-      cwListAt(path).push({ img: url, title: '', target: null }); cw.dirty = true; cwStatus(''); return cwRender();
+      cwListAt(path).push({ img: url, title: '', target: null }); cwTouch(); cwStatus(''); return cwRender();
     }
     // иконки
-    if (a === 'i-up' || a === 'i-down') { cwMove(s.icons, i, a === 'i-up' ? -1 : 1); cw.openIcon = null; cw.dirty = true; return cwRender(); }
+    if (a === 'i-up' || a === 'i-down') { cwMove(s.icons, i, a === 'i-up' ? -1 : 1); cw.openIcon = null; cwTouch(); return cwRender(); }
     if (a === 'i-del') {
       const id = s.icons[i].id;
       s.icons.splice(i, 1);
       [...s.banners, ...s.promos].forEach((x) => { if (x.target && x.target.iconId === id) x.target = null; });
-      cw.openIcon = null; cw.dirty = true; return cwRender();
+      cw.openIcon = null; cwTouch(); return cwRender();
     }
     if (a === 'i-open') { cw.openIcon = cw.openIcon === i ? null : i; return cwRender(); }
     if (a === 'i-add') {
       s.icons.push({ id: `i${Date.now().toString(36)}`, title: 'Новая', img: null, category: null, type: null, page: 'list', banners: [] });
-      cw.dirty = true; return cwRender();
+      cwTouch(); return cwRender();
     }
     if (a === 'i-img') {
       const [file] = await cwPickFile('image/jpeg,image/png,image/webp');
       if (!file) return;
       cwStatus('Загружаю картинку…');
-      s.icons[i].img = await uploadMyMarketFile(file); cw.dirty = true; cwStatus(''); return cwRender();
+      s.icons[i].img = await uploadMyMarketFile(file); cwTouch(); cwStatus(''); return cwRender();
     }
     if (a === 'i-auto') {
       if (s.icons.length && !confirm('Заменить текущие иконки собранными из товаров раздела? Баннеры страниц иконок пропадут.')) return;
       cwStatus('Собираю иконки из товаров…');
       const icons = await api(`${CW_BASE}/auto-icons?section=${cw.sec}`);
       if (!icons.length) return cwStatus('В разделе нет товаров с категорией — сначала загрузите одежду (блок 5) или отметьте товары (блок 7)', 'error');
-      s.icons = icons; cw.dirty = true; cwStatus(`Готово: ${icons.length} иконок. Проверьте и нажмите «Сохранить раздел».`, 'ok'); return cwRender();
+      s.icons = icons; cwTouch(); cwStatus(`Готово: ${icons.length} иконок. Сохраняю…`, 'ok'); return cwRender();
     }
     // Excel / вешалка
     if (a === 'xl-pick') return document.getElementById('cwXlsx').click();
@@ -383,21 +385,49 @@ async function cwRefreshCounts() {
   await cwLoadProducts();
 }
 
+/** Любое изменение раздела — автосохранение через ~1 с (кнопка «Сохранить раздел» — сразу). */
+function cwTouch() {
+  cw.dirty = true;
+  cwDirtyLabel();
+  clearTimeout(cw.saveTimer);
+  cw.saveTimer = setTimeout(() => { cwSave(); }, 1000);
+}
+
+function cwDirtyLabel(text, color) {
+  const el = document.getElementById('cwDirty');
+  if (!el) return;
+  el.textContent = text || (cw.dirty ? 'сохраняю…' : 'изменения сохраняются сами');
+  el.style.color = color || (cw.dirty ? 'var(--loss)' : 'var(--text-muted)');
+}
+
+/** Сохраняет открытый раздел, не перерисовывая страницу (курсор в полях остаётся). true — сохранено. */
 async function cwSave() {
-  cw.busy = true; cwRender();
+  clearTimeout(cw.saveTimer);
+  if (cw.saving) { cw.saveAgain = true; return false; }
+  const secKey = cw.sec;
+  const sec = cwSec();
+  // Иконка без названия на сервер не пройдёт — подскажем сразу.
+  const bad = sec.icons.findIndex((ic) => !String(ic.title || '').trim());
+  if (bad >= 0) { cwDirtyLabel(`не сохранено: у иконки №${bad + 1} нет названия`, 'var(--loss)'); return false; }
+  cw.saving = true;
   try {
-    const sec = cwSec();
-    // Иконка без названия на сервер не пройдёт — подскажем сразу.
-    const bad = sec.icons.findIndex((ic) => !String(ic.title || '').trim());
-    if (bad >= 0) { cw.busy = false; cwRender(); return cwStatus(`У иконки №${bad + 1} нет названия`, 'error'); }
-    const r = await api(`${CW_BASE}/config`, { method: 'PUT', body: JSON.stringify({ sections: { [cw.sec]: sec } }) });
-    cw.sections = r.sections; cw.dirty = false; cw.busy = false;
-    cwRender();
-    cwStatus('Сохранено — в приложении обновится при следующем открытии «Мира одежды»', 'ok');
+    const sent = JSON.stringify({ sections: { [secKey]: sec } });
+    await api(`${CW_BASE}/config`, { method: 'PUT', body: sent });
+    // Пока шёл запрос, могли поменять ещё что-то — тогда сохраним ещё раз.
+    if (cw.saveAgain || JSON.stringify({ sections: { [secKey]: cwSec() } }) !== sent) {
+      cw.saveAgain = false;
+      cw.saving = false;
+      return cwSave();
+    }
+    cw.dirty = false;
+    cwDirtyLabel('✓ сохранено — в приложении видно при следующем открытии «Мира одежды»', 'var(--profit)');
+    return true;
   } catch (err) {
-    cw.busy = false; cwRender();
     const d = err && err.body && err.body.details;
-    cwStatus(`${scErr(err)}${d ? ` (${JSON.stringify(d.fieldErrors || d).slice(0, 200)})` : ''}`, 'error');
+    cwDirtyLabel(`не сохранено: ${scErr(err)}${d ? ` (${JSON.stringify(d.fieldErrors || d).slice(0, 200)})` : ''}`, 'var(--loss)');
+    return false;
+  } finally {
+    cw.saving = false;
   }
 }
 
