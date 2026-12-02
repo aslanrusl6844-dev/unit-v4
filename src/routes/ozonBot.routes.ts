@@ -34,8 +34,31 @@ async function tg(method: string, body: Record<string, unknown>): Promise<any> {
   return data.result;
 }
 
+/** Кнопки под полем ввода — всегда под рукой, работают без ИИ. */
+export const OZON_BOT_KEYBOARD = {
+  keyboard: [
+    [{ text: '📦 Отгрузка сегодня' }, { text: '⏳ Что осталось' }],
+    [{ text: '📷 Фото несобранного' }, { text: '🚚 Готовы к отгрузке' }],
+  ],
+  resize_keyboard: true,
+  is_persistent: true,
+};
+
+/** Кнопка или обычная фраза → быстрая команда без ИИ («какие товары сегодня отгрузить, фото и количество»). */
+export function ozonBotIntent(text: string): string | null {
+  const t = text.toLowerCase().replace(/ё/g, 'е').trim();
+  if (t.startsWith('/')) return null;
+  if (/отгрузка сегодня/.test(t)) return '/today_ship';
+  if (/^⏳|^что осталось/.test(t)) return '/left';
+  if (/фото несобран/.test(t)) return '/left_photo';
+  if (/готовы к отгрузке/.test(t)) return '/ship_photo';
+  // Вопрос про сегодняшнюю отгрузку обычными словами: «какие товары сегодня отгрузить», «что отгружать сегодня».
+  if (/отгру[зж]/.test(t) && /(сегодня|какие|что|покажи|фот|сколько)/.test(t) && !/(вчера|завтра|недел|месяц|прибыл|заработ)/.test(t)) return '/today_ship';
+  return null;
+}
+
 /** Отправить текст (HTML), длинный — кусками; если Telegram не принял разметку — тем же текстом без неё. */
-export async function sendOzonBot(chatId: string, text: string): Promise<void> {
+export async function sendOzonBot(chatId: string, text: string, opts: { keyboard?: boolean } = {}): Promise<void> {
   const parts: string[] = [];
   let rest = text;
   while (rest.length > 3900) {
@@ -44,11 +67,13 @@ export async function sendOzonBot(chatId: string, text: string): Promise<void> {
     rest = rest.slice(cut > 1000 ? cut : 3900);
   }
   parts.push(rest);
-  for (const part of parts) {
+  for (let k = 0; k < parts.length; k++) {
+    const part = parts[k];
+    const kb = opts.keyboard && k === parts.length - 1 ? { reply_markup: OZON_BOT_KEYBOARD } : {};
     try {
-      await tg('sendMessage', { chat_id: chatId, text: part, parse_mode: 'HTML', disable_web_page_preview: true });
+      await tg('sendMessage', { chat_id: chatId, text: part, parse_mode: 'HTML', disable_web_page_preview: true, ...kb });
     } catch {
-      await tg('sendMessage', { chat_id: chatId, text: part.replace(/<[^>]+>/g, ''), disable_web_page_preview: true });
+      await tg('sendMessage', { chat_id: chatId, text: part.replace(/<[^>]+>/g, ''), disable_web_page_preview: true, ...kb });
     }
   }
 }
@@ -233,7 +258,7 @@ export async function sendPhotoCards(chatId: string, title: string, cards: Photo
   }
   if (numbered && !nums) {
     await savePickList(chatId, title, cards);
-    await sendOzonBot(chatId, 'Собрали позицию — пришлите её номер (можно несколько: <b>1 3 5</b> или <b>2-6</b>), я вычеркну и покажу, что осталось. /left — что осталось.');
+    await sendOzonBot(chatId, 'Собрали позицию — пришлите её номер (можно несколько: <b>1 3 5</b> или <b>2-6</b>), я вычеркну и покажу, что осталось. /left — что осталось.', { keyboard: true });
   }
 }
 setOzonBotPhotoSender((chatId, title, cards, numbered) => sendPhotoCards(chatId, title, cards, numbered));
@@ -248,6 +273,14 @@ function secretOk(v: string | undefined): boolean {
 
 const money = (n: number) => `${Math.round(n).toLocaleString('ru-RU').replace(/,/g, ' ')} ₸`;
 
+const OZON_BOT_COMMANDS = [
+  { command: 'today_ship', description: 'Отгрузка сегодня: фото, номера, кол-во' },
+  { command: 'report', description: 'Утренний отчёт' }, { command: 'today', description: 'Продажи за сегодня' },
+  { command: 'ship', description: 'Что отгрузить' }, { command: 'ship_photo', description: 'Готовы к отгрузке: фото и номера' }, { command: 'left', description: 'Что осталось собрать' }, { command: 'left_photo', description: 'Фото несобранного' }, { command: 'buy', description: 'Закупка под заказы' },
+  { command: 'collect', description: 'Собрать у оптовиков (фото)' }, { command: 'sold', description: 'Продано сегодня (фото)' },
+  { command: 'returns', description: 'Возвраты' }, { command: 'stock', description: 'Склады Ozon' }, { command: 'new', description: 'Начать заново' },
+];
+
 const HELP = [
   '<b>Озон-менеджер</b> 🤖',
   'Спрашивайте обычными словами: «сколько заработали за неделю?», «что отгрузить сегодня?», «какие возвраты?».',
@@ -259,6 +292,7 @@ const HELP = [
   '/today — продажи и прибыль за сегодня',
   '/ship — что отгрузить и сроки',
   '/buy — сколько нужно на закупку',
+  '/today_ship (кнопка «📦 Отгрузка сегодня») — всё, что сдать сегодня и просроченное: фото с номерами 1, 2, 3…, количество и номера заказов',
   '/ship_photo — готовые к отгрузке (накладные сделаны): фото с номерами 1, 2, 3…, количество и номера заказов',
   'Собрали — пришлите номера (1 3 5 или 2-6), бот вычеркнет; /left — что осталось, /left_photo — фото несобранного',
   '/collect — что собрать у оптовиков: фото + количество',
@@ -315,8 +349,12 @@ export async function handleOzonBotUpdate(update: any): Promise<void> {
     return;
   }
   if (!allowedIds().includes(chatId)) return; // чужим — молчим
-  const cmd = text.split(/[\s@]/)[0].toLowerCase();
-  if (cmd === '/start' || cmd === '/help') { await sendOzonBot(chatId, HELP); return; }
+  const cmd = ozonBotIntent(text) ?? text.split(/[\s@]/)[0].toLowerCase();
+  if (cmd === '/start' || cmd === '/help') {
+    await sendOzonBot(chatId, HELP, { keyboard: true });
+    await tg('setMyCommands', { commands: OZON_BOT_COMMANDS }).catch(() => undefined);
+    return;
+  }
   if (cmd === '/new') {
     await prisma.ozonBotMessage.deleteMany({ where: { chatId } });
     await sendOzonBot(chatId, 'Начали заново 👍');
@@ -324,14 +362,14 @@ export async function handleOzonBotUpdate(update: any): Promise<void> {
   }
   await tg('sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => undefined);
   try {
-    if (cmd === '/collect' || cmd === '/sold' || cmd === '/ship_photo') {
-      const kind = cmd === '/sold' ? 'sold' : cmd === '/ship_photo' ? 'ship' : 'collect';
+    if (cmd === '/collect' || cmd === '/sold' || cmd === '/ship_photo' || cmd === '/today_ship') {
+      const kind = cmd === '/sold' ? 'sold' : cmd === '/ship_photo' ? 'ship' : cmd === '/today_ship' ? 'today' : 'collect';
       const { title, cards } = await photoCards(kind);
       await sendPhotoCards(chatId, title, cards, kind !== 'sold');
       return;
     }
-    if (cmd === '/left') { await sendOzonBot(chatId, await pickListLeft(chatId)); return; }
-    if (cmd === '/left_photo') { await sendOzonBot(chatId, await pickListLeftPhotos(chatId)); return; }
+    if (cmd === '/left') { await sendOzonBot(chatId, await pickListLeft(chatId), { keyboard: true }); return; }
+    if (cmd === '/left_photo') { await sendOzonBot(chatId, await pickListLeftPhotos(chatId), { keyboard: true }); return; }
     // «фото тех, что ещё не собрал» — сразу, без ИИ.
     if (!photo?.length && /фот/i.test(text) && /(не\s*собра|осталь|остав)/i.test(text) && (await loadPickList(chatId))?.items.length) {
       await sendOzonBot(chatId, await pickListLeftPhotos(chatId));
@@ -340,7 +378,7 @@ export async function handleOzonBotUpdate(update: any): Promise<void> {
     // Номера собранного: «1 3 5», «2-6», «есть 4» — вычёркиваем без ИИ. «верни 4» — назад в список.
     if (!photo?.length && /^(верни|вернуть|отмени)\s/i.test(text) && /\d/.test(text)) { await sendOzonBot(chatId, await markPicked(chatId, parsePickNumbers(text), true)); return; }
     if (!photo?.length && looksLikePickNumbers(text) && (await loadPickList(chatId))?.items.length) {
-      await sendOzonBot(chatId, await markPicked(chatId, parsePickNumbers(text)));
+      await sendOzonBot(chatId, await markPicked(chatId, parsePickNumbers(text)), { keyboard: true });
       return;
     }
     const fast = await quick(cmd);
@@ -373,12 +411,7 @@ ozonBotRouter.get('/setup', async (req, res) => {
   const url = `https://${host}/api/ozon-bot/webhook`;
   try {
     await tg('setWebhook', { url, secret_token: ozonBotSecret(), allowed_updates: ['message'], drop_pending_updates: true });
-    await tg('setMyCommands', { commands: [
-      { command: 'report', description: 'Утренний отчёт' }, { command: 'today', description: 'Продажи за сегодня' },
-      { command: 'ship', description: 'Что отгрузить' }, { command: 'ship_photo', description: 'Готовы к отгрузке: фото и номера' }, { command: 'left', description: 'Что осталось собрать' }, { command: 'left_photo', description: 'Фото несобранного' }, { command: 'buy', description: 'Закупка под заказы' },
-      { command: 'collect', description: 'Собрать у оптовиков (фото)' }, { command: 'sold', description: 'Продано сегодня (фото)' },
-      { command: 'returns', description: 'Возвраты' }, { command: 'stock', description: 'Склады Ozon' }, { command: 'new', description: 'Начать заново' },
-    ] }).catch(() => undefined);
+    await tg('setMyCommands', { commands: OZON_BOT_COMMANDS }).catch(() => undefined);
     res.json({ ok: true, webhook: url, owner: ownerId() ? 'задан' : 'не задан — напишите боту /start, он пришлёт ваш chat id' });
   } catch (err: any) {
     res.status(502).json({ error: 'Не удалось подключить бота', details: String(err?.message ?? err) });

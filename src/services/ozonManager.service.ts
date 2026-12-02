@@ -295,7 +295,7 @@ export async function photosByOffer(offerIds: string[]): Promise<Map<string, str
  * Товары одной картинкой на позицию: «collect» — что собрать у оптовиков (несобранные FBS-заказы),
  * «sold» — что продалось за день (FBS + FBO). Одинаковые товары сложены в одну строку с общим количеством.
  */
-export async function photoCards(kind: 'collect' | 'sold' | 'ship', dateStr?: string): Promise<{ title: string; cards: PhotoCard[] }> {
+export async function photoCards(kind: 'collect' | 'sold' | 'ship' | 'today', dateStr?: string): Promise<{ title: string; cards: PhotoCard[] }> {
   const agg = new Map<string, { offerId: string; name: string; qty: number; stickers: string[]; postings: string[] }>();
   const add = (offerId: string, name: string, qty: number, stickers: string[] = [], postings: string[] = []) => {
     const key = offerId || name;
@@ -306,7 +306,14 @@ export async function photoCards(kind: 'collect' | 'sold' | 'ship', dateStr?: st
     agg.set(key, cur);
   };
   let title: string;
-  if (kind === 'ship') {
+  if (kind === 'today') {
+    // «Отгрузка сегодня»: всё, что сдать сегодня или уже просрочено — и собранное, и ещё нет.
+    const ship = await fbsToShip();
+    const due = ship.postings.filter((p) => p.bucket === 'overdue' || p.bucket === 'today');
+    for (const p of due) for (const i of p.items) add(i.offerId, i.name, i.qty, [p.sticker], [p.postingNumber]);
+    const late = due.filter((p) => p.bucket === 'overdue').length;
+    title = `📦 Отгрузка сегодня: ${due.length} заказов${late ? ` (просрочено ${late})` : ''}`;
+  } else if (kind === 'ship') {
     // Только «Готовы к отгрузке» (накладные уже сделаны, статус awaiting_deliver); новые, ещё не собранные — не берём.
     const ship = await fbsToShip();
     const ready = ship.postings.filter((p) => !p.needPacking);
@@ -327,7 +334,7 @@ export async function photoCards(kind: 'collect' | 'sold' | 'ship', dateStr?: st
     title = `📦 Продано ${dayjs(date).format('DD.MM')} (FBS + FBO)`;
   }
   const photos = await photosByOffer([...agg.values()].map((x) => x.offerId));
-  const cards = [...agg.values()].sort((a, b) => b.qty - a.qty).map((x) => ({ ...x, postings: kind === 'ship' ? x.postings : undefined, photo: photos.get(x.offerId) ?? null }));
+  const cards = [...agg.values()].sort((a, b) => b.qty - a.qty).map((x) => ({ ...x, postings: kind === 'ship' || kind === 'today' ? x.postings : undefined, photo: photos.get(x.offerId) ?? null }));
   return { title, cards };
 }
 
@@ -349,14 +356,14 @@ export const OZON_TOOLS = [
   { name: 'purchase_needs', description: 'Сколько товара и денег по закупочной (оптовой) цене нужно, чтобы собрать ещё не собранные FBS-заказы.', input_schema: { type: 'object', properties: {} } },
   { name: 'returns', description: 'Возвраты Ozon за последние N дней: статус, причина, где сейчас, сумма.', input_schema: { type: 'object', properties: { days: { type: 'number' } } } },
   { name: 'fbo_stock', description: 'Остатки на складах Ozon (FBO) и на сколько дней хватит; что заканчивается.', input_schema: { type: 'object', properties: {} } },
-  { name: 'show_photos', description: 'Отправить в чат товары ФОТОГРАФИЯМИ с количеством (одно фото на товар, одинаковые сложены): kind=ship — заказы FBS «Готовы к отгрузке» (накладные сделаны; новые несобранные не входят), у каждого фото номера заказов и количество (просят «что отгрузить», «фото и номер заказа», «отгрузка»); kind=collect — что собрать у оптовиков под несобранные заказы; kind=sold — что продалось за день. Используй, когда просят «покажи с фото», «вытащи сюда», «что собрать у оптовиков», «какие товары продались». После вызова фото уже в чате — напиши только короткий итог.', input_schema: { type: 'object', properties: { kind: { type: 'string', enum: ['ship', 'collect', 'sold'] }, date: { type: 'string', description: 'YYYY-MM-DD для sold, пусто — сегодня' } }, required: ['kind'] } },
+  { name: 'show_photos', description: 'Отправить в чат товары ФОТОГРАФИЯМИ с количеством (одно фото на товар, одинаковые сложены): kind=today — всё, что сдать СЕГОДНЯ и просроченное (собранное и нет), с номерами заказов и количеством (просят «что отгрузить сегодня»); kind=ship — заказы FBS «Готовы к отгрузке» (накладные сделаны; новые несобранные не входят), у каждого фото номера заказов и количество (просят «что отгрузить», «фото и номер заказа», «отгрузка»); kind=collect — что собрать у оптовиков под несобранные заказы; kind=sold — что продалось за день. Используй, когда просят «покажи с фото», «вытащи сюда», «что собрать у оптовиков», «какие товары продались». После вызова фото уже в чате — напиши только короткий итог.', input_schema: { type: 'object', properties: { kind: { type: 'string', enum: ['today', 'ship', 'collect', 'sold'] }, date: { type: 'string', description: 'YYYY-MM-DD для sold, пусто — сегодня' } }, required: ['kind'] } },
   { name: 'pick_list', description: 'Список сборки с номерами (после show_photos ship/collect): action=done — отметить собранными номера (владелец пишет «собрал 2 и 5», «убери 3»); action=undo — вернуть номера в список; action=left — что осталось собрать (текстом); action=left_photos — прислать ФОТО ещё не собранных (с теми же номерами), когда просят «фото того, что не собрал». Ответ — готовый текст, перешли его как есть.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['done', 'undo', 'left', 'left_photos'] }, numbers: { type: 'array', items: { type: 'number' } } }, required: ['action'] } },
 ] as const;
 
 export async function runTool(name: string, input: any, ctx: { chatId?: string } = {}): Promise<unknown> {
   switch (name) {
     case 'show_photos': {
-      const kind = input?.kind === 'sold' ? 'sold' : input?.kind === 'ship' ? 'ship' : 'collect';
+      const kind = input?.kind === 'sold' ? 'sold' : input?.kind === 'ship' ? 'ship' : input?.kind === 'today' ? 'today' : 'collect';
       const { title, cards } = await photoCards(kind, input?.date);
       if (!ctx.chatId || !photoSender) return { error: 'фото сейчас отправить нельзя', cards };
       await photoSender(ctx.chatId, title, cards, kind !== 'sold');
@@ -440,7 +447,7 @@ export async function askOzonManager(history: Msg[], question: string, image?: O
         model = models.shift()!; step--; continue;
       }
       logger.error({ status: r.status, err: body?.error }, '[OzonBot] Claude ответил ошибкой');
-      return `Не получилось подумать (${body?.error?.message ?? r.status}). Попробуйте ещё раз.`;
+      return `Не получилось подумать (${body?.error?.message ?? r.status}). Попробуйте ещё раз.\nКнопки внизу («📦 Отгрузка сегодня», «⏳ Что осталось») работают и без этого.`;
     }
     const content: Block[] = body.content ?? [];
     // Долгий поиск: Anthropic просит продолжить тот же ход.

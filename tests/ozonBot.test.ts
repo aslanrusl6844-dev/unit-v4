@@ -47,7 +47,7 @@ const om = require('../src/services/ozonManager.service');
 const bot = require('../src/routes/ozonBot.routes');
 
 const H = 3600_000;
-let sent: { chat: string; text: string }[] = [];
+let sent: { chat: string; text: string; kb?: any }[] = [];
 let photos: Row[] = [];
 let claudeCalls: any[] = [];
 let claudeReplies: any[] = [];
@@ -65,7 +65,7 @@ beforeEach(() => {
     const body: Row = init?.body instanceof FormData
       ? { chat_id: init.body.get('chat_id'), caption: init.body.get('caption'), file: init.body.get('photo') }
       : init?.body ? JSON.parse(init.body) : {};
-    if (url.endsWith('/sendMessage')) sent.push({ chat: String(body.chat_id), text: body.text });
+    if (url.endsWith('/sendMessage')) sent.push({ chat: String(body.chat_id), text: body.text, kb: body.reply_markup });
     if (url.endsWith('/sendPhoto')) photos.push(body);
     if (url.endsWith('/getFile')) return { ok: true, status: 200, json: async () => ({ ok: true, result: { file_path: 'photos/x.jpg' } }) };
     if (url.includes('/file/bot')) return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
@@ -230,7 +230,7 @@ describe('Озон-менеджер', () => {
       { status: 200, body: { stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'fbs_to_ship', input: {} }] } },
       { status: 200, body: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'готово' }] } },
     ];
-    await bot.handleOzonBotUpdate({ message: { chat: { id: 111 }, text: 'что отгрузить?' } });
+    await bot.handleOzonBotUpdate({ message: { chat: { id: 111 }, text: 'какие заказы на завтра?' } });
     assert.equal(claudeCalls.length, 2);
     assert.equal(claudeCalls[0].system, claudeCalls[1].system);
   });
@@ -261,5 +261,31 @@ describe('Озон-менеджер', () => {
     await bot.handleOzonBotUpdate({ message: { chat: { id: 555 }, text: '/start' } });
     process.env.OZON_BOT_OWNER_ID = prev;
     assert.match(sent[0].text, /555/);
+  });
+
+  test('кнопка «📦 Отгрузка сегодня»: сегодня + просроченное, фото с номерами, затем «1» — всё собрано; без ИИ', async () => {
+    await bot.handleOzonBotUpdate({ message: { chat: { id: 111 }, text: '📦 Отгрузка сегодня' } });
+    assert.match(sent[0].text, /Отгрузка сегодня: 1 заказов \(просрочено 1\)/);
+    assert.equal(photos.length, 1);
+    assert.match(String(photos[0].caption), /^<b>1\.<\/b> <b>2 шт<\/b>.*\n№ P-late/s);
+    assert.ok(sent.some((m) => m.kb?.keyboard), 'кнопки под полем ввода');
+    sent = [];
+    await bot.handleOzonBotUpdate({ message: { chat: { id: 111 }, text: '1' } });
+    assert.match(sent[0].text, /Всё собрано/);
+    assert.equal(claudeCalls.length, 0);
+  });
+
+  test('вопрос словами «какие товары сегодня отгрузить, фото и количество» — сразу список, без ИИ', async () => {
+    assert.equal(bot.ozonBotIntent('Какие товары я должен сегодня отгрузить и сколько количество покажи фотографии'), '/today_ship');
+    assert.equal(bot.ozonBotIntent('сколько заработали вчера с отгрузки'), null);
+    assert.equal(bot.ozonBotIntent('⏳ Что осталось'), '/left');
+    await bot.handleOzonBotUpdate({ message: { chat: { id: 111 }, text: 'Какие товары я должен сегодня сделать отгрузку покажи фотографии' } });
+    assert.equal(claudeCalls.length, 0);
+    assert.match(sent[0].text, /Отгрузка сегодня/);
+  });
+
+  test('/start — помощь с кнопками', async () => {
+    await bot.handleOzonBotUpdate({ message: { chat: { id: 111 }, text: '/start' } });
+    assert.deepEqual(sent[0].kb.keyboard[0].map((b: any) => b.text), ['📦 Отгрузка сегодня', '⏳ Что осталось']);
   });
 });
