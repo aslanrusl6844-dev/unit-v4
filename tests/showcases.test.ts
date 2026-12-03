@@ -917,7 +917,7 @@ describe('контракт для Android и сквозной сценарий',
     assert.deepEqual(list, [{ id: s.id, type: 'shop', title: 'Nike', description: 'D', logoUrl: 'https://b.example/l.png', bannerUrl: 'https://b.example/b.png', bannerTitle: 'BT', bannerText: 'BX' }]);
 
     const detail = (await pub(`/${s.id}`)).json;
-    assert.deepEqual(keys(detail), ['bannerText', 'bannerTitle', 'bannerUrl', 'banners', 'bigBannerItems', 'bigBanners', 'collections', 'description', 'id', 'logoUrl', 'products', 'smallBanners', 'tickerBg', 'tickerColor', 'tickerSize', 'tickerText', 'title', 'type', 'videoUrl', 'videos']);
+    assert.deepEqual(keys(detail), ['bannerText', 'bannerTitle', 'bannerUrl', 'banners', 'beautyShelf', 'bigBannerItems', 'bigBanners', 'collections', 'description', 'id', 'logoUrl', 'products', 'smallBanners', 'tickerBg', 'tickerColor', 'tickerSize', 'tickerText', 'title', 'type', 'videoUrl', 'videos']);
     assert.deepEqual(keys(detail.collections[0]), ['id', 'products', 'title']);
     assert.equal(detail.collections[0].id, col.id);
     assert.equal(detail.collections[0].title, 'Новинки');

@@ -58,6 +58,8 @@ function scRender() {
   scTickerPreview();
   // «Мир одежды» (type=clothes): свой редактор разделов — public/clothesWorld.js
   if (document.getElementById('cwRoot') && typeof cwMount === 'function') cwMount();
+  // «Бьюти-полка» витрины бренда — public/beautyShelf.js
+  if (document.getElementById('bsRoot') && typeof bsMount === 'function') bsMount();
   if (hadSearchFocus) {
     const el = document.getElementById('scSearch');
     if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -287,7 +289,7 @@ function scEditorHtml() {
       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="scPublished" ${c.published ? 'checked' : ''} /> Опубликована (видна в приложении)</label>
       <div><button type="submit" class="btn btn--accent" id="scSave">${isNew ? 'Создать' : 'Сохранить'}</button></div>
     </form>
-    ${isNew ? '<p class="panel__hint">Товары и подборки можно добавить после создания витрины.</p>' : c.type === 'clothes' ? '<div id="cwRoot"></div>' : scProductsHtml(c) + scCollectionsHtml(c)}`;
+    ${isNew ? '<p class="panel__hint">Товары и подборки можно добавить после создания витрины.</p>' : c.type === 'clothes' ? '<div id="cwRoot"></div>' : (c.type === 'brand' ? '<div id="bsRoot"></div>' : '') + scProductsHtml(c) + scCollectionsHtml(c)}`;
 }
 
 function scProductRows(products, scope) {

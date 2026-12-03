@@ -5,6 +5,7 @@ import { logger } from '../utils/logger';
 import { mapDbError } from './showcases.errors';
 import { MAX_SHOWCASE_VIDEOS, parseVideos } from '../services/productExtras';
 import { bigBannerItemsOf } from '../services/showcaseBanners';
+import { publicBeautyShelf } from '../services/beautyShelf';
 import { CLOTHES_SECTIONS, SECTION_TITLES, inSection, readClothesConfig, topSkus } from '../services/clothesWorld';
 import {
   SHOP_VISIBLE_IN_SHOWCASE_WHERE,
@@ -217,6 +218,8 @@ showcasesRouter.get('/:id', async (req, res) => {
         .filter((x: any) => x !== undefined)
         .map((p: any) => ({ ...p, image: Array.isArray(p.images) && p.images.length ? p.images[0] : null, shopArticle: p.article ?? null })),
       collections: outCollections,
+      // «Бьюти-полка» под бегущей строкой; выключена — null.
+      beautyShelf: publicBeautyShelf(showcase.config, showcase.title, links.map((l: any) => l.productId), map),
     });
   } catch (err: any) {
     logger.error({ err }, '[Showcases API] GET /:id упал');

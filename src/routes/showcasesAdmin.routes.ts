@@ -7,6 +7,7 @@ import { BANNER_TEXT_COLORS, MAX_LINE_SIZE, MIN_LINE_SIZE, resolveBigBannerWrite
 import { showcaseVideosSchema } from '../services/productExtras';
 import { MAX_IMPORT_BATCH, mergeVideos, normalizeImportRow, resolveActive } from '../services/showcaseImport';
 import { maybeGenerateShopArticle } from '../services/shopArticle';
+import { beautyShelfSchema, readBeautyShelf } from '../services/beautyShelf';
 import { CLOTHES_SECTIONS, GENDERS, autoIcons, clothesConfigSchema, readClothesConfig, withPresetIcons } from '../services/clothesWorld';
 
 /**
@@ -291,7 +292,7 @@ showcasesAdminRouter.put('/clothes-world/config', async (req, res) => {
     if (!s) return res.status(404).json({ error: 'Сначала создайте витрину типа «Магазин одежды»' });
     // Раздел, который не прислали, остаётся как был.
     const merged = { sections: { ...readClothesConfig(s.config), ...parsed.data.sections } };
-    await prisma.showcase.update({ where: { id: s.id }, data: { config: merged as any } });
+    await prisma.showcase.update({ where: { id: s.id }, data: { config: { ...(s.config && typeof s.config === 'object' ? s.config : {}), ...merged } as any } });
     res.json({ ok: true, sections: merged.sections });
   } catch (err: any) {
     fail(res, req, err, 'Не удалось сохранить «Мир одежды»');
@@ -333,7 +334,7 @@ showcasesAdminRouter.post('/clothes-world/preset-icons', async (req, res) => {
     const before = sections[key].icons.length;
     const replace = req.body?.replace === true;
     sections[key] = { ...sections[key], icons: withPresetIcons(key, sections[key].icons, replace) };
-    await prisma.showcase.update({ where: { id: s.id }, data: { config: { sections } as any } });
+    await prisma.showcase.update({ where: { id: s.id }, data: { config: { ...(s.config && typeof s.config === 'object' ? s.config : {}), sections } as any } });
     res.json({ ok: true, added: sections[key].icons.length - before, total: sections[key].icons.length, sections });
   } catch (err: any) {
     fail(res, req, err, 'Не удалось заготовить иконки');
@@ -454,6 +455,33 @@ showcasesAdminRouter.delete('/clothes-world/brands/:brandId', async (req, res) =
     res.json({ ok: true });
   } catch (err: any) {
     fail(res, req, err, 'Не удалось удалить бренд');
+  }
+});
+
+/** «Бьюти-полка» витрины: включена ли, заголовок, фон, товары и фото без фона. */
+showcasesAdminRouter.get('/:id/beauty-shelf', async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const s: any = await prisma.showcase.findUnique({ where: { id: req.params.id } });
+    if (!s) return res.status(404).json({ error: 'Витрина не найдена' });
+    res.json(readBeautyShelf(s.config));
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось загрузить бьюти-полку');
+  }
+});
+
+showcasesAdminRouter.put('/:id/beauty-shelf', async (req, res) => {
+  try {
+    const parsed = beautyShelfSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return res.status(400).json({ error: 'Проверьте бьюти-полку', details: parsed.error.flatten() });
+    const s: any = await prisma.showcase.findUnique({ where: { id: req.params.id } });
+    if (!s) return res.status(404).json({ error: 'Витрина не найдена' });
+    // Остальной config (разделы «Мира одежды») не трогаем.
+    const config = { ...(s.config && typeof s.config === 'object' ? s.config : {}), beautyShelf: parsed.data };
+    await prisma.showcase.update({ where: { id: s.id }, data: { config: config as any } });
+    res.json(parsed.data);
+  } catch (err: any) {
+    fail(res, req, err, 'Не удалось сохранить бьюти-полку');
   }
 });
 
