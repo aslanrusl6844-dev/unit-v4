@@ -126,6 +126,7 @@ function cwIconsHtml() {
   return `${rows || '<p class="panel__hint" style="margin:4px 0">Иконок нет — нажмите «Заполнить автоматически» или добавьте вручную.</p>'}
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
       <button type="button" class="btn btn--ghost" data-cw="i-preset">📋 Заготовить стандартные иконки</button>
+      <button type="button" class="btn btn--ghost" data-cw="i-preset-replace" title="Заменить заготовки на фото-иконки из каталога; ваши иконки и иконки с баннерами останутся">🖼 Обновить на фото-иконки</button>
       <button type="button" class="btn btn--ghost" data-cw="i-auto">✨ Заполнить автоматически</button>
       <button type="button" class="btn btn--ghost" data-cw="i-add" ${icons.length >= 40 ? 'disabled' : ''}>+ Иконка</button>
     </div>`;
@@ -342,12 +343,15 @@ async function cwClick(e) {
       cwStatus('Загружаю картинку…');
       s.icons[i].img = await uploadMyMarketFile(file); cwTouch(); cwStatus(''); return cwRender();
     }
-    if (a === 'i-preset') {
+    if (a === 'i-preset' || a === 'i-preset-replace') {
+      const replace = a === 'i-preset-replace';
+      if (replace && !confirm('Заменить заготовленные иконки на фото-иконки из каталога? Ваши иконки и иконки с баннерами останутся.')) return;
       if (cw.dirty && !(await cwSave())) return;
       cwStatus('Добавляю стандартные иконки…');
-      const r = await api(`${CW_BASE}/preset-icons`, { method: 'POST', body: JSON.stringify({ section: cw.sec }) });
+      const r = await api(`${CW_BASE}/preset-icons`, { method: 'POST', body: JSON.stringify({ section: cw.sec, replace }) });
       cw.sections = r.sections; cw.dirty = false;
       cwRender();
+      if (replace) return cwStatus(`Готово: иконок в разделе ${r.total}. Свои картинки можно поставить, нажав на кружок.`, 'ok');
       return cwStatus(r.added ? `Добавлено иконок: ${r.added}. Свои картинки можно поставить, нажав на кружок.` : 'Все стандартные иконки уже есть', 'ok');
     }
     if (a === 'i-auto') {
