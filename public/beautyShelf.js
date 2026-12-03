@@ -213,23 +213,81 @@ async function bsFromTransfer(dt) {
   }
 }
 
-/** Срезает пустые прозрачные края, размер и качество не меняет. Не PNG с прозрачностью — как есть. */
+/**
+ * Обрезка по самому товару: находим самый большой непрозрачный предмет (и крупные куски
+ * рядом с ним), мелкий мусор по краям (значки, полоски, точки от ластика) игнорируем —
+ * и срезаем всё вокруг. Качество не меняется: режем исходную картинку без уменьшения.
+ * Не PNG с прозрачностью (нет прозрачных пикселей) — файл как есть.
+ */
 async function bsTrim(file) {
   try {
     const bmp = await createImageBitmap(file);
-    const c = document.createElement('canvas');
-    c.width = bmp.width; c.height = bmp.height;
-    const ctx = c.getContext('2d');
-    ctx.drawImage(bmp, 0, 0);
-    const { data } = ctx.getImageData(0, 0, c.width, c.height);
-    let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
-    for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
-      if (data[(y * c.width + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const W = bmp.width, H = bmp.height;
+    // Маска на уменьшенной копии (до 400 px) — быстро; рамку потом переводим в исходный размер.
+    const k = Math.min(1, 400 / Math.max(W, H));
+    const w = Math.max(1, Math.round(W * k)), h = Math.max(1, Math.round(H * k));
+    const sc = document.createElement('canvas');
+    sc.width = w; sc.height = h;
+    const sctx = sc.getContext('2d');
+    sctx.drawImage(bmp, 0, 0, w, h);
+    const px = sctx.getImageData(0, 0, w, h).data;
+    const mask = new Uint8Array(w * h);
+    let transparent = 0;
+    for (let i = 0; i < w * h; i++) { const a = px[i * 4 + 3]; if (a > 40) mask[i] = 1; if (a < 250) transparent++; }
+    if (!transparent) return file; // нет прозрачности — не трогаем
+    // Связные куски (4 соседа).
+    const lab = new Int32Array(w * h);
+    const parts = [];
+    const stack = [];
+    for (let i = 0; i < w * h; i++) {
+      if (!mask[i] || lab[i]) continue;
+      const id = parts.length + 1;
+      let area = 0, x0 = w, y0 = h, x1 = -1, y1 = -1;
+      stack.push(i); lab[i] = id;
+      while (stack.length) {
+        const j = stack.pop();
+        const x = j % w, y = (j - x) / w;
+        area++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        if (x > 0 && mask[j - 1] && !lab[j - 1]) { lab[j - 1] = id; stack.push(j - 1); }
+        if (x < w - 1 && mask[j + 1] && !lab[j + 1]) { lab[j + 1] = id; stack.push(j + 1); }
+        if (y > 0 && mask[j - w] && !lab[j - w]) { lab[j - w] = id; stack.push(j - w); }
+        if (y < h - 1 && mask[j + w] && !lab[j + w]) { lab[j + w] = id; stack.push(j + w); }
+      }
+      parts.push({ area, x0, y0, x1, y1 });
     }
-    if (x1 < 0 || (x0 === 0 && y0 === 0 && x1 === c.width - 1 && y1 === c.height - 1)) return file;
+    if (!parts.length) return file;
+    const big = parts.reduce((m, p) => (p.area > m.area ? p : m));
+    // Берём главный предмет и крупные куски (≥ 8% от него), что касаются его рамки с запасом 10%.
+    const padX = (big.x1 - big.x0) * 0.1, padY = (big.y1 - big.y0) * 0.1;
+    let X0 = big.x0, Y0 = big.y0, X1 = big.x1, Y1 = big.y1;
+    for (const p of parts) {
+      if (p === big || p.area < big.area * 0.08) continue;
+      const near = p.x1 >= big.x0 - padX && p.x0 <= big.x1 + padX && p.y1 >= big.y0 - padY && p.y0 <= big.y1 + padY;
+      if (near) { X0 = Math.min(X0, p.x0); Y0 = Math.min(Y0, p.y0); X1 = Math.max(X1, p.x1); Y1 = Math.max(Y1, p.y1); }
+    }
+    // Обратно в исходный размер, +1 px уменьшенной копии запаса.
+    const sx = Math.max(0, Math.floor((X0 - 1) / k)), sy = Math.max(0, Math.floor((Y0 - 1) / k));
+    const ex = Math.min(W, Math.ceil((X1 + 2) / k)), ey = Math.min(H, Math.ceil((Y1 + 2) / k));
+    if (sx === 0 && sy === 0 && ex === W && ey === H) return file;
+    // Всё, что вне главного предмета внутри рамки, тоже стираем (мусор рядом).
     const out = document.createElement('canvas');
-    out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
-    out.getContext('2d').drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+    out.width = ex - sx; out.height = ey - sy;
+    const octx = out.getContext('2d');
+    octx.drawImage(bmp, sx, sy, out.width, out.height, 0, 0, out.width, out.height);
+    const keep = new Set([lab[0] === 0 ? -1 : -1]);
+    parts.forEach((p, n) => { if (p === big || (p.area >= big.area * 0.08 && p.x0 >= X0 && p.x1 <= X1 && p.y0 >= Y0 && p.y1 <= Y1)) keep.add(n + 1); });
+    const img = octx.getImageData(0, 0, out.width, out.height);
+    const d = img.data;
+    for (let y = 0; y < out.height; y++) {
+      const my = Math.min(h - 1, Math.floor((y + sy) * k));
+      for (let x = 0; x < out.width; x++) {
+        const mx = Math.min(w - 1, Math.floor((x + sx) * k));
+        const id = lab[my * w + mx];
+        // Пиксель мелкого чужого куска — прозрачный; края главного предмета (id 0 рядом) не трогаем.
+        if (id && !keep.has(id)) d[(y * out.width + x) * 4 + 3] = 0;
+      }
+    }
+    octx.putImageData(img, 0, 0);
     const png = await new Promise((r) => out.toBlob(r, 'image/png'));
     return new File([png], file.name.replace(/\.[^.]+$/, '') + '-shelf.png', { type: 'image/png' });
   } catch {
