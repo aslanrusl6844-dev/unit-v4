@@ -3,8 +3,8 @@ import { z } from 'zod';
 /**
  * «Бьюти-полка» витрины бренда (Showcase.config.beautyShelf): под бегущей строкой —
  * товары на подставках, лента сама едет, нажали — карточка с «В корзину».
- * items — какие товары стоят на полке и их фото без фона (img; пусто — обычное фото товара).
- * Пустой items — на полке все товары витрины (до 24).
+ * items — товары на полке и их фото без фона (img), которые продавец загрузил сам.
+ * На полке только товары с загруженным фото; нет ни одного — полки нет.
  */
 const url = z.string().trim().max(2000).regex(/^https?:\/\/\S+$/i, 'Ссылка на картинку — http(s)://');
 export const beautyShelfSchema = z.object({
@@ -31,13 +31,12 @@ export function publicBeautyShelf(
 ): { title: string; bg: string | null; items: { sku: string; img: string | null }[] } | null {
   const s = readBeautyShelf(config);
   if (!s.enabled) return null;
-  const list = s.items.length ? s.items : productIds.slice(0, 24).map((productId) => ({ productId, img: null }));
-  const items = list
+  void productIds;
+  const items = s.items
     .map((i) => {
       const p = map.get(i.productId);
-      if (!p) return null;
-      const img = i.img || (Array.isArray(p.images) && p.images.length ? p.images[0] : null);
-      return { sku: String(p.sku), img };
+      if (!p || !i.img) return null;
+      return { sku: String(p.sku), img: i.img };
     })
     .filter((x): x is { sku: string; img: string | null } => !!x);
   if (!items.length) return null;

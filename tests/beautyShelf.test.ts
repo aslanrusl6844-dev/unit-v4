@@ -13,11 +13,12 @@ test('бьюти-полка: выключена или битая — null', () 
   assert.equal(readBeautyShelf({ sections: {} }).enabled, false);
 });
 
-test('бьюти-полка: пустой список — все товары витрины с обычным фото; заголовок по умолчанию', () => {
-  const r = publicBeautyShelf({ beautyShelf: { enabled: true } }, 'CELL 29', ['p1', 'p2', 'gone'], map)!;
+test('бьюти-полка: без загруженных фото полки нет (товары витрины сами не встают)', () => {
+  assert.equal(publicBeautyShelf({ beautyShelf: { enabled: true } }, 'CELL 29', ['p1', 'p2'], map), null);
+  assert.equal(publicBeautyShelf({ beautyShelf: { enabled: true, items: [{ productId: 'p1' }] } }, 'CELL 29', ['p1'], map), null);
+  const r = publicBeautyShelf({ beautyShelf: { enabled: true, items: [{ productId: 'p1', img: 'https://x/1.png' }] } }, 'CELL 29', ['p1'], map)!;
   assert.equal(r.title, 'CELL 29 на полке');
   assert.match(r.bg!, /beauty\/bg\/shelves\.jpg$/);
-  assert.deepEqual(r.items, [{ sku: '1000001', img: 'https://x/1.jpg' }, { sku: '1000002', img: 'https://x/2.jpg' }]);
 });
 
 test('бьюти-полка: свои товары, фото без фона, скрытые пропускаются', () => {
