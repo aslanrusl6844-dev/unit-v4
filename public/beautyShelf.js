@@ -21,6 +21,8 @@ async function bsMount() {
     root.addEventListener('click', bsClick);
     root.addEventListener('change', bsChange);
     // Перетаскивание и вставка (Ctrl+V) — на зону «Перетащите сюда фото».
+    root.addEventListener('dragover', (e) => { if (e.target.closest('#bsBgPrev')) e.preventDefault(); });
+    root.addEventListener('drop', (e) => { if (!e.target.closest('#bsBgPrev')) return; e.preventDefault(); bsSetBgFile([...(e.dataTransfer.files || [])][0]); });
     root.addEventListener('dragover', (e) => { if (e.target.closest('#bsDrop')) { e.preventDefault(); e.target.closest('#bsDrop').style.background = 'var(--surface-2, #f3efe9)'; } });
     root.addEventListener('dragleave', (e) => { const z = e.target.closest('#bsDrop'); if (z) z.style.background = ''; });
     root.addEventListener('drop', (e) => { const z = e.target.closest('#bsDrop'); if (!z) return; e.preventDefault(); z.style.background = ''; bsFromTransfer(e.dataTransfer); });
@@ -95,9 +97,9 @@ function bsRender() {
     <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="bsEnabled" ${d.enabled ? 'checked' : ''} /> Показывать бьюти-полку в приложении</label>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;max-width:820px">
       <label>Заголовок <input type="text" id="bsTitle" maxlength="60" placeholder="${scEsc(c.title)} на полке" value="${scEsc(d.title || '')}" /></label>
-      <div><div style="font-size:13px;margin-bottom:4px">Фон полки (своя картинка; пусто — магазин с полками в арках)</div>
+      <div><div style="font-size:13px;margin-bottom:4px">Фон полки — «Загрузить картинку» или перетащите фото на квадратик (сохраняется сразу)</div>
         <div style="display:flex;gap:8px;align-items:center">
-          <span id="bsBgPrev" style="flex:0 0 128px;height:80px;border-radius:8px;border:1px solid var(--border);background:center/cover url('${scEsc(d.bg || BS_DEFAULT_BG)}')"></span>
+          <span id="bsBgPrev" title="Перетащите сюда картинку фона с компьютера" style="flex:0 0 128px;height:80px;border-radius:8px;border:2px dashed var(--border);background:center/cover url('${scEsc(d.bg || BS_DEFAULT_BG)}')"></span>
           <span style="display:flex;flex-direction:column;gap:6px;flex:1">
             <input type="text" id="bsBg" placeholder="https://… (или загрузите)" value="${scEsc(d.bg || '')}" />
             <span style="display:flex;gap:6px"><button type="button" class="btn btn--ghost" data-bs="bg-file">Загрузить картинку</button><button type="button" class="btn btn--ghost" data-bs="bg-reset">Вернуть стандартный</button></span>
@@ -148,6 +150,17 @@ async function bsSave(msg) {
     bs.busy = false; bsRender(); bsSay(scErr(err), 'error');
     return false;
   }
+}
+
+/** Загрузить картинку фона и сразу сохранить полку (без отдельной кнопки «Сохранить»). */
+async function bsSetBgFile(file) {
+  if (!file || !/^image\/(png|webp|jpeg)$/.test(file.type)) return bsSay('Фон: нужна картинка JPG / PNG / WEBP', 'error');
+  bsSay('Загружаю фон…');
+  try {
+    const u = await uploadMyMarketFile(file);
+    document.getElementById('bsBg').value = u; bsBgPreview(u);
+    await bsSave('✓ Фон загружен и сохранён — в приложении при следующем открытии витрины');
+  } catch (err) { bsSay(scErr(err), 'error'); }
 }
 
 function bsBgPreview(u) {
@@ -358,12 +371,11 @@ async function bsClick(e) {
       inp.onchange = async () => {
         if (!inp.files[0]) return;
         bsSay('Загружаю фон…');
-        try { const u = await uploadMyMarketFile(inp.files[0]); document.getElementById('bsBg').value = u; bsBgPreview(u); bsSay('Фон загружен — нажмите «Сохранить бьюти-полку»', 'ok'); }
-        catch (err) { bsSay(scErr(err), 'error'); }
+        await bsSetBgFile(inp.files[0]);
       };
       return inp.click();
     }
-    if (a === 'bg-reset') { document.getElementById('bsBg').value = ''; bsBgPreview(''); return bsSay('Стандартный фон — нажмите «Сохранить бьюти-полку»'); }
+    if (a === 'bg-reset') { document.getElementById('bsBg').value = ''; bsBgPreview(''); return bsSave('✓ Вернули стандартный фон — уже сохранено'); }
   } catch (err) {
     bsSay(scErr(err), 'error');
   }
