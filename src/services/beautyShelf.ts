@@ -12,6 +12,9 @@ export const beautyShelfSchema = z.object({
   title: z.string().trim().max(60).nullable().optional(),
   bg: url.nullable().optional(),
   items: z.array(z.object({ productId: z.string().min(1).max(64), img: url.nullable().optional() })).max(40).default([]),
+  // Номер правки: админка присылает тот, что загрузила; не совпал — полку уже поменяли
+  // в другом окне (или страница старая), сохранять поверх нельзя.
+  rev: z.number().int().min(0).optional(),
 });
 export type BeautyShelf = z.infer<typeof beautyShelfSchema>;
 export const DEFAULT_BG = 'https://unit-v4.vercel.app/beauty/bg/shelves.jpg';
@@ -19,7 +22,7 @@ export const DEFAULT_BG = 'https://unit-v4.vercel.app/beauty/bg/shelves.jpg';
 export function readBeautyShelf(config: unknown): BeautyShelf {
   const raw = config && typeof config === 'object' ? (config as any).beautyShelf : undefined;
   const parsed = beautyShelfSchema.safeParse(raw ?? {});
-  return parsed.success ? parsed.data : { enabled: false, title: null, bg: null, items: [] };
+  return parsed.success ? { ...parsed.data, rev: parsed.data.rev ?? 0 } : { enabled: false, title: null, bg: null, items: [], rev: 0 };
 }
 
 /** Для приложения: null — полки нет; иначе заголовок, фон и товары (sku + фото без фона) в порядке полки. */
