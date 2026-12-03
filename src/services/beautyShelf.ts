@@ -14,6 +14,7 @@ export const beautyShelfSchema = z.object({
   items: z.array(z.object({ productId: z.string().min(1).max(64), img: url.nullable().optional() })).max(40).default([]),
 });
 export type BeautyShelf = z.infer<typeof beautyShelfSchema>;
+export const DEFAULT_BG = 'https://unit-v4.vercel.app/beauty/bg/shelves.jpg';
 
 export function readBeautyShelf(config: unknown): BeautyShelf {
   const raw = config && typeof config === 'object' ? (config as any).beautyShelf : undefined;
@@ -40,5 +41,6 @@ export function publicBeautyShelf(
     })
     .filter((x): x is { sku: string; img: string | null } => !!x);
   if (!items.length) return null;
-  return { title: s.title?.trim() || `${showcaseTitle} на полке`, bg: s.bg ?? null, items };
+  // Фон по умолчанию — магазин с арками и подсвеченными полками (public/beauty/bg).
+  return { title: s.title?.trim() || `${showcaseTitle} на полке`, bg: s.bg ?? DEFAULT_BG, items };
 }

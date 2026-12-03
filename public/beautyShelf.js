@@ -62,7 +62,7 @@ function bsRender() {
     <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="bsEnabled" ${d.enabled ? 'checked' : ''} /> Показывать бьюти-полку в приложении</label>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;max-width:760px">
       <label>Заголовок <input type="text" id="bsTitle" maxlength="60" placeholder="${scEsc(c.title)} на полке" value="${scEsc(d.title || '')}" /></label>
-      <label>Фон (картинка; пусто — тёплый оранжевый) <span style="display:flex;gap:6px"><input type="text" id="bsBg" placeholder="https://…" value="${scEsc(d.bg || '')}" style="flex:1" /><button type="button" class="btn btn--ghost" data-bs="bg-file">Загрузить</button></span></label>
+      <label>Фон (картинка; пусто — магазин с полками в арках) <span style="display:flex;gap:6px"><input type="text" id="bsBg" placeholder="https://…" value="${scEsc(d.bg || '')}" style="flex:1" /><button type="button" class="btn btn--ghost" data-bs="bg-file">Загрузить</button></span></label>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0 6px">
       <b style="font-size:13px">Товары на полке</b>
