@@ -245,6 +245,50 @@ function videoTypeOf(contentType: string | null, url: URL): string | null {
 
 const fromUrlSchema = z.object({ url: z.string().url().max(2000) });
 
+const FETCH_IMAGE_MAX = 15 * 1024 * 1024;
+const IMAGE_TYPES = ['image/png', 'image/webp', 'image/jpeg'];
+
+/**
+ * Фото по ссылке (перетащили картинку с сайта в админку): сервер скачивает её и отдаёт
+ * браузеру как есть (PNG/WEBP/JPEG до 15 МБ) — дальше админка грузит её обычным путём.
+ * Нужно, потому что браузер сам чужие картинки часто не скачает (CORS).
+ */
+shopMediaRouter.post('/fetch-image', async (req, res) => {
+  const parsed = fromUrlSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Это не ссылка' });
+  let url: URL;
+  try { url = new URL(parsed.data.url); } catch { return res.status(400).json({ error: 'Это не ссылка' }); }
+  if (!['http:', 'https:'].includes(url.protocol) || isPrivateHost(url.hostname)) {
+    return res.status(400).json({ error: 'Такую ссылку скачать нельзя' });
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20_000);
+  try {
+    const r = await fetch(url, { signal: ctrl.signal, redirect: 'follow', headers: { 'user-agent': 'Mozilla/5.0 (MyMarket admin image import)', accept: 'image/png,image/webp,image/jpeg,*/*;q=0.5' } });
+    if (!r.ok || !r.body) return res.status(400).json({ error: `Сайт не отдал картинку (HTTP ${r.status})` });
+    const type = String(r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!IMAGE_TYPES.includes(type)) return res.status(400).json({ error: 'По ссылке не картинка PNG/WEBP/JPEG', details: 'Сохраните картинку на компьютер и перетащите файл.' });
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const reader = r.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > FETCH_IMAGE_MAX) { ctrl.abort(); return res.status(413).json({ error: 'Картинка больше 15 МБ' }); }
+      chunks.push(Buffer.from(value));
+    }
+    if (!total) return res.status(400).json({ error: 'Сайт отдал пустой файл' });
+    res.setHeader('Content-Type', type);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(Buffer.concat(chunks));
+  } catch (err: any) {
+    res.status(400).json({ error: ctrl.signal.aborted ? 'Сайт слишком долго отдаёт картинку' : 'Не удалось скачать картинку' });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 /**
  * Видео по ссылке (перетащили видео с сайта в админку): сервер сам скачивает файл MP4/WEBM
  * (до 100 МБ) и кладёт к себе — в Cloudflare R2 (или в Blob, если R2 не настроен). Так видео

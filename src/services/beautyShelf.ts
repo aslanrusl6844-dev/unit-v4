@@ -38,7 +38,7 @@ export function publicBeautyShelf(
       if (!p || !i.img) return null;
       return { sku: String(p.sku), img: i.img };
     })
-    .filter((x): x is { sku: string; img: string | null } => !!x);
+    .filter((x): x is { sku: string; img: string } => !!x);
   if (!items.length) return null;
   // Фон по умолчанию — магазин с арками и подсвеченными полками (public/beauty/bg).
   return { title: s.title?.trim() || `${showcaseTitle} на полке`, bg: s.bg ?? DEFAULT_BG, items };

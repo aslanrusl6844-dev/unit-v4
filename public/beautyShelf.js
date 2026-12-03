@@ -20,6 +20,11 @@ async function bsMount() {
     root.dataset.wired = '1';
     root.addEventListener('click', bsClick);
     root.addEventListener('change', bsChange);
+    // Перетаскивание и вставка (Ctrl+V) — на зону «Перетащите сюда фото».
+    root.addEventListener('dragover', (e) => { if (e.target.closest('#bsDrop')) { e.preventDefault(); e.target.closest('#bsDrop').style.background = 'var(--surface-2, #f3efe9)'; } });
+    root.addEventListener('dragleave', (e) => { const z = e.target.closest('#bsDrop'); if (z) z.style.background = ''; });
+    root.addEventListener('drop', (e) => { const z = e.target.closest('#bsDrop'); if (!z) return; e.preventDefault(); z.style.background = ''; bsFromTransfer(e.dataTransfer); });
+    root.addEventListener('paste', (e) => { if (e.target.closest('#bsDrop')) { e.preventDefault(); bsFromTransfer(e.clipboardData); } });
   }
   if (bs.id !== c.id || !bs.data) {
     bs.id = c.id; bs.data = null; bs.err = null; bs.status = ''; bs.pending = [];
@@ -102,10 +107,14 @@ function bsRender() {
     </div>
 
     <div style="margin:14px 0 6px;max-width:820px;border:1px solid var(--border);border-radius:10px;padding:10px 12px">
-      <b style="font-size:13px">Загрузить фото без фона (PNG)</b>
+      <b style="font-size:13px">Загрузить фото без фона (PNG / WEBP)</b>
       <p class="panel__hint" style="margin:2px 0 8px">Можно сразу много. Имя файла = артикул товара (например <b>3545280.png</b>) — товар подставится сам; иначе выберите его из списка. Фото не уменьшается и не вырезается: срезаются только пустые края, чтобы все стояли на подносе одинаково.</p>
+      <div id="bsDrop" tabindex="0" style="border:2px dashed var(--border);border-radius:10px;padding:16px;text-align:center;margin-bottom:8px;transition:background .15s">
+        <b>Перетащите сюда фото</b> — с компьютера или прямо с сайта (картинку из другой вкладки браузера)<br>
+        <span class="panel__hint" style="margin:0">или скопируйте картинку и нажмите сюда → Ctrl+V</span>
+      </div>
       <button type="button" class="btn btn--accent" data-bs="pick" ${bs.busy ? 'disabled' : ''}>Выбрать фото…</button>
-      <input type="file" id="bsFiles" accept="image/png,image/webp" multiple style="display:none" />
+      <input type="file" id="bsFiles" accept="image/png,image/webp,image/jpeg" multiple style="display:none" />
       ${pend ? `<div style="margin-top:8px">${pend}</div>
         <div style="margin-top:8px"><button type="button" class="btn btn--accent" data-bs="put" ${bs.busy ? 'disabled' : ''}>Поставить на полку (${bs.pending.length})</button>
         <button type="button" class="btn btn--ghost" data-bs="pend-clear">Отмена</button></div>` : ''}
@@ -150,17 +159,58 @@ function bsChange(e) {
   const t = e.target;
   if (t.id === 'bsBg') bsBgPreview(t.value.trim());
   if (t.id === 'bsFiles' && t.files.length) {
-    for (const file of t.files) {
-      const p = bsMatch(file.name);
-      bs.pending.push({ file, preview: URL.createObjectURL(file), productId: p ? p.id : '' });
-    }
+    const files = [...t.files];
     t.value = '';
-    bsRender();
-    const miss = bs.pending.filter((f) => !f.productId).length;
-    return bsSay(miss ? `Выберите товар у ${miss} фото, потом «Поставить на полку»` : 'Товары подставились по артикулу — нажмите «Поставить на полку»');
+    return bsQueue(files);
   }
   if (t.matches('[data-bs-pick]')) { bs.pending[Number(t.dataset.bsPick)].productId = t.value; return; }
   if (t.matches('#bsEnabled, #bsBg, #bsTitle')) bsSay('есть несохранённые изменения');
+}
+
+/** Добавить файлы в очередь «Поставить на полку» (товар — по имени файла = артикул). */
+function bsQueue(files) {
+  const imgs = files.filter((f) => /^image\/(png|webp|jpeg)$/.test(f.type));
+  if (!imgs.length) return bsSay('Это не картинка PNG/WEBP/JPEG', 'error');
+  for (const file of imgs) {
+    const p = bsMatch(file.name);
+    bs.pending.push({ file, preview: URL.createObjectURL(file), productId: p ? p.id : '' });
+  }
+  bsRender();
+  const miss = bs.pending.filter((f) => !f.productId).length;
+  bsSay(miss ? `Выберите товар у ${miss} фото, потом «Поставить на полку»` : 'Товары подставились по артикулу — нажмите «Поставить на полку»');
+}
+
+/** Ссылка на картинку из того, что перетащили с сайта: <img src>, ссылка или текст. */
+function bsImageUrlFrom(dt) {
+  const ok = (u) => /^https?:\/\//i.test(String(u || '').trim());
+  const html = dt.getData && dt.getData('text/html');
+  if (html) {
+    const src = new DOMParser().parseFromString(html, 'text/html').querySelector('img[src]')?.getAttribute('src');
+    if (ok(src)) return src.trim();
+  }
+  const list = ((dt.getData && dt.getData('text/uri-list')) || '').split(/\r?\n/).find((l) => l && !l.startsWith('#'));
+  if (ok(list)) return list.trim();
+  const text = dt.getData && dt.getData('text/plain');
+  return ok(text) ? text.trim() : null;
+}
+
+/** Перетащили/вставили: файлы — сразу; картинка с сайта — сервер скачивает её по ссылке. */
+async function bsFromTransfer(dt) {
+  const files = [...(dt.files || [])];
+  if (files.length) return bsQueue(files);
+  const url = bsImageUrlFrom(dt);
+  if (!url) return bsSay('Не нашёл картинку. Перетащите сам файл или картинку с сайта.', 'error');
+  bsSay('Скачиваю картинку с сайта…');
+  try {
+    const r = await fetch('/api/shop/admin/fetch-image', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+    if (!r.ok) { let m = `HTTP ${r.status}`; try { const j = await r.json(); m = [j.error, j.details].filter(Boolean).join('. '); } catch { /* текст ошибки не JSON */ } throw new Error(m); }
+    const blob = await r.blob();
+    const name = decodeURIComponent(new URL(url).pathname.split('/').pop() || 'photo').replace(/\.[^.]+$/, '') || 'photo';
+    const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+    bsQueue([new File([blob], `${name}.${ext}`, { type: blob.type })]);
+  } catch (err) {
+    bsSay(`Не удалось взять картинку с сайта: ${err.message}`, 'error');
+  }
 }
 
 /** Срезает пустые прозрачные края, размер и качество не меняет. Не PNG с прозрачностью — как есть. */
