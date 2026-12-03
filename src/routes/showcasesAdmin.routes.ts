@@ -8,7 +8,7 @@ import { showcaseVideosSchema } from '../services/productExtras';
 import { MAX_IMPORT_BATCH, mergeVideos, normalizeImportRow, resolveActive } from '../services/showcaseImport';
 import { maybeGenerateShopArticle } from '../services/shopArticle';
 import { beautyShelfSchema, readBeautyShelf } from '../services/beautyShelf';
-import { CLOTHES_SECTIONS, GENDERS, autoIcons, clothesConfigSchema, readClothesConfig, withPresetIcons } from '../services/clothesWorld';
+import { CLOTHES_SECTIONS, GENDERS, autoIcons, clothesConfigSchema, readClothesConfig, readShoesView, withPresetIcons } from '../services/clothesWorld';
 
 /**
  * Подбаннерные витрины — АДМИНИСТРАТИВНАЯ часть. Путь: /api/shop-admin/showcases/...
@@ -278,7 +278,7 @@ showcasesAdminRouter.get('/clothes-world/config', async (req, res) => {
     const groups = await prisma.product.groupBy({ by: ['gender'], where: { gender: { not: null } }, _count: { _all: true } });
     const counts: Record<string, number> = {};
     for (const g of groups as any[]) counts[g.gender] = g._count._all;
-    res.json({ showcaseId: s.id, title: s.title, sections: readClothesConfig(s.config), counts });
+    res.json({ showcaseId: s.id, title: s.title, sections: readClothesConfig(s.config), shoesView: readShoesView(s.config), counts });
   } catch (err: any) {
     fail(res, req, err, 'Не удалось загрузить настройки «Мира одежды»');
   }
@@ -291,9 +291,10 @@ showcasesAdminRouter.put('/clothes-world/config', async (req, res) => {
     const s: any = await clothesShowcase();
     if (!s) return res.status(404).json({ error: 'Сначала создайте витрину типа «Магазин одежды»' });
     // Раздел, который не прислали, остаётся как был.
-    const merged = { sections: { ...readClothesConfig(s.config), ...parsed.data.sections } };
+    const merged: Record<string, unknown> = { sections: { ...readClothesConfig(s.config), ...parsed.data.sections } };
+    if (parsed.data.shoesView) merged.shoesView = parsed.data.shoesView;
     await prisma.showcase.update({ where: { id: s.id }, data: { config: { ...(s.config && typeof s.config === 'object' ? s.config : {}), ...merged } as any } });
-    res.json({ ok: true, sections: merged.sections });
+    res.json({ ok: true, sections: merged.sections, shoesView: (merged.shoesView as string) ?? readShoesView(s.config) });
   } catch (err: any) {
     fail(res, req, err, 'Не удалось сохранить «Мир одежды»');
   }
