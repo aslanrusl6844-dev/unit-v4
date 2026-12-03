@@ -62,7 +62,15 @@ function bsRender() {
     <label style="display:flex;gap:8px;align-items:center;font-weight:600"><input type="checkbox" id="bsEnabled" ${d.enabled ? 'checked' : ''} /> Показывать бьюти-полку в приложении</label>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:8px;max-width:760px">
       <label>Заголовок <input type="text" id="bsTitle" maxlength="60" placeholder="${scEsc(c.title)} на полке" value="${scEsc(d.title || '')}" /></label>
-      <label>Фон (картинка; пусто — магазин с полками в арках) <span style="display:flex;gap:6px"><input type="text" id="bsBg" placeholder="https://…" value="${scEsc(d.bg || '')}" style="flex:1" /><button type="button" class="btn btn--ghost" data-bs="bg-file">Загрузить</button></span></label>
+      <div><div style="font-size:13px;margin-bottom:4px">Фон полки (своя картинка; пусто — магазин с полками в арках)</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span id="bsBgPrev" style="flex:0 0 128px;height:80px;border-radius:8px;border:1px solid var(--border);background:center/cover url('${scEsc(d.bg || 'https://unit-v4.vercel.app/beauty/bg/shelves.jpg')}')"></span>
+          <span style="display:flex;flex-direction:column;gap:6px;flex:1">
+            <input type="text" id="bsBg" placeholder="https://… (или загрузите)" value="${scEsc(d.bg || '')}" />
+            <span style="display:flex;gap:6px"><button type="button" class="btn btn--ghost" data-bs="bg-file">Загрузить картинку</button><button type="button" class="btn btn--ghost" data-bs="bg-reset">Вернуть стандартный</button></span>
+          </span>
+        </div>
+      </div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0 6px">
       <b style="font-size:13px">Товары на полке</b>
@@ -108,8 +116,14 @@ async function bsSave() {
   }
 }
 
+function bsBgPreview(u) {
+  const el = document.getElementById('bsBgPrev');
+  if (el) el.style.backgroundImage = `url('${(u || 'https://unit-v4.vercel.app/beauty/bg/shelves.jpg').replace(/'/g, '%27')}')`;
+}
+
 function bsChange(e) {
-  if (e.target.matches('[data-bs-on], #bsEnabled')) bsSay('есть несохранённые изменения');
+  if (e.target.id === 'bsBg') bsBgPreview(e.target.value.trim());
+  if (e.target.matches('[data-bs-on], #bsEnabled, #bsBg')) bsSay('есть несохранённые изменения');
 }
 
 async function bsClick(e) {
@@ -125,12 +139,13 @@ async function bsClick(e) {
       inp.onchange = async () => {
         if (!inp.files[0]) return;
         bsSay('Загружаю фон…');
-        try { document.getElementById('bsBg').value = await uploadMyMarketFile(inp.files[0]); bsSay('Фон загружен — нажмите «Сохранить»', 'ok'); }
+        try { const u = await uploadMyMarketFile(inp.files[0]); document.getElementById('bsBg').value = u; bsBgPreview(u); bsSay('Фон загружен — нажмите «Сохранить бьюти-полку»', 'ok'); }
         catch (err) { bsSay(scErr(err), 'error'); }
       };
       return inp.click();
     }
     if (a === 'cut') return bsCut();
+    if (a === 'bg-reset') { document.getElementById('bsBg').value = ''; bsBgPreview(''); return bsSay('Стандартный фон — нажмите «Сохранить бьюти-полку»'); }
   } catch (err) {
     bsSay(scErr(err), 'error');
   }
