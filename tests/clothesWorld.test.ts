@@ -98,3 +98,12 @@ test('мир одежды: «обновить на фото-иконки» ме�
   assert.equal(out[out.length - 1].id, 'my1');
   assert.ok(clothesConfigSchema.safeParse({ sections: { women: { icons: out } } }).success);
 });
+
+test('мир одежды: вид обуви — по умолчанию полки, «air» читается', async () => {
+  const { readShoesView, clothesConfigSchema } = await import('../src/services/clothesWorld');
+  assert.equal(readShoesView(null), 'shelf');
+  assert.equal(readShoesView({ shoesView: 'что-то' }), 'shelf');
+  assert.equal(readShoesView({ shoesView: 'air' }), 'air');
+  assert.equal(clothesConfigSchema.safeParse({ shoesView: 'air' }).success, true);
+  assert.equal(clothesConfigSchema.safeParse({ shoesView: 'fly' }).success, false);
+});

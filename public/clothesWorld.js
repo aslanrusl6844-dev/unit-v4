@@ -43,6 +43,7 @@ async function cwLoad() {
   try {
     const [cfg, brands] = await Promise.all([api(`${CW_BASE}/config`), api(`${CW_BASE}/brands`)]);
     cw.sections = cfg.sections;
+    cw.shoesView = cfg.shoesView || 'shelf';
     cw.counts = cfg.counts || {};
     cw.brands = brands;
     cw.dirty = false;
@@ -213,6 +214,9 @@ function cwRender() {
       <button type="button" class="btn btn--accent" data-cw="save">Сохранить раздел «${secTitle}»</button>
       <span id="cwDirty" class="panel__hint" style="margin:0;color:${cw.dirty ? 'var(--loss)' : 'var(--text-muted)'}">${cw.dirty ? 'сохраняю…' : 'изменения сохраняются сами'}</span>
     </div>
+    ${cwBox('👟 Обувь — вид показа', 'Для всех разделов. Фото обуви без фона — те же (вкладка «Полка» в карточке товара).', `
+      <label style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="radio" name="cwShoes" value="shelf" ${cw.shoesView !== 'air' ? 'checked' : ''} data-cw-shoes /> Полки с подсветкой</label>
+      <label style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="radio" name="cwShoes" value="air" ${cw.shoesView === 'air' ? 'checked' : ''} data-cw-shoes /> В воздухе — кроссовки парят по дуге, листаются пальцем как барабан</label>`)}
     ${cwBox('1. Баннеры сверху', 'Большая карусель. Можно указать, какую страницу открывает баннер.', cwBannerListHtml('banners', s.banners, true))}
     ${cwBox('2. Иконки каталога', 'Круглые иконки в 2 ряда, листаются влево. Каждая открывает свою страницу (категория + вид товара). Нажмите на картинку, чтобы сменить её.', cwIconsHtml())}
     ${cwBox('3. Акции', 'Баннеры поменьше под иконками.', cwBannerListHtml('promos', s.promos, true))}
@@ -258,6 +262,7 @@ function cwChange(e) {
   const t = e.target;
   if (t.dataset.cwF) { cwApplyField(t.dataset.cwF, t.value, true); return; }
   if (t.matches('[data-cw-auto2]')) { cwSec().icons[Number(t.dataset.cwAuto2)].banners2Auto = t.checked; cwTouch(); return; }
+  if (t.matches('[data-cw-shoes]')) { cwSaveShoesView(t.value); return; }
   if (t.matches('[data-cw-trend]')) { cwSec().trending.mode = t.value; cwTouch(); cwRender(); return; }
   if (t.id === 'cwXlsx' && t.files[0]) cwImportExcel(t.files[0]);
   if (t.id === 'cwHangerFiles' && t.files.length) cwHangerBulk([...t.files]);
@@ -406,6 +411,18 @@ async function cwClick(e) {
 async function cwRefreshCounts() {
   try { const cfg = await api(`${CW_BASE}/config`); cw.counts = cfg.counts || {}; } catch { /* счётчики не критичны */ }
   await cwLoadProducts();
+}
+
+/** Вид обуви сохраняется сразу (общий для всех разделов). */
+async function cwSaveShoesView(v) {
+  cw.shoesView = v;
+  cwDirtyLabel('сохраняю вид обуви…');
+  try {
+    await api(`${CW_BASE}/config`, { method: 'PUT', body: JSON.stringify({ sections: {}, shoesView: v }) });
+    cwDirtyLabel(v === 'air' ? '✓ обувь: «в воздухе»' : '✓ обувь: полки', 'var(--profit)');
+  } catch (err) {
+    cwDirtyLabel(`не сохранено: ${scErr(err)}`, 'var(--loss)');
+  }
 }
 
 /** Любое изменение раздела — автосохранение через ~1 с (кнопка «Сохранить раздел» — сразу). */

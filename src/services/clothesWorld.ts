@@ -42,9 +42,19 @@ const section = z.object({
   promos: z.array(banner).max(10).default([]),
   trending: z.object({ mode: z.enum(['auto', 'manual']).default('auto'), skus: z.array(short(80)).max(30).default([]) }).default({ mode: 'auto', skus: [] }),
 });
+export const SHOES_VIEWS = ['shelf', 'air'] as const;
+export type ShoesView = (typeof SHOES_VIEWS)[number];
 export const clothesConfigSchema = z.object({
   sections: z.object({ women: section, men: section, kids: section }).partial().default({}),
+  // Как показывать обувь: полки с подсветкой или «в воздухе» по дуге (барабан).
+  shoesView: z.enum(SHOES_VIEWS).optional(),
 });
+
+/** Вид обуви из конфига; нет/битый — полки (как было). */
+export function readShoesView(raw: unknown): ShoesView {
+  const v = raw && typeof raw === 'object' ? (raw as any).shoesView : undefined;
+  return v === 'air' ? 'air' : 'shelf';
+}
 export type ClothesConfig = z.infer<typeof clothesConfigSchema>;
 export type ClothesSectionConfig = z.infer<typeof section>;
 

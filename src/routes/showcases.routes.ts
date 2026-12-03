@@ -6,7 +6,7 @@ import { mapDbError } from './showcases.errors';
 import { MAX_SHOWCASE_VIDEOS, parseVideos } from '../services/productExtras';
 import { bigBannerItemsOf } from '../services/showcaseBanners';
 import { publicBeautyShelf } from '../services/beautyShelf';
-import { CLOTHES_SECTIONS, SECTION_TITLES, inSection, readClothesConfig, topSkus } from '../services/clothesWorld';
+import { CLOTHES_SECTIONS, SECTION_TITLES, inSection, readClothesConfig, readShoesView, topSkus } from '../services/clothesWorld';
 import {
   SHOP_VISIBLE_IN_SHOWCASE_WHERE,
   toShopProduct,
@@ -158,6 +158,8 @@ showcasesRouter.get('/clothes-world', async (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       title: showcase?.title ?? 'Мир одежды',
+      // Обувь: 'shelf' — полки с подсветкой, 'air' — «в воздухе» по дуге.
+      shoesView: readShoesView(showcase?.config),
       sections,
       brands: brands.map((b: any) => ({ name: b.name, logoUrl: b.logoUrl ?? null, description: b.description ?? null })),
       products,
