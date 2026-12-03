@@ -50,6 +50,20 @@ export const clothesConfigSchema = z.object({
   shoesView: z.enum(SHOES_VIEWS).optional(),
 });
 
+/** 3D-поворот обуви: id товара → папка с кадрами по кругу (00.webp … NN.webp). */
+const spinSchema = z.object({ base: z.string().url().max(500), frames: z.number().int().min(8).max(120) });
+export type ShoeSpin = z.infer<typeof spinSchema>;
+export function readShoe360(raw: unknown): Record<string, ShoeSpin> {
+  const m = raw && typeof raw === 'object' ? (raw as any).shoe360 : undefined;
+  const out: Record<string, ShoeSpin> = {};
+  if (!m || typeof m !== 'object') return out;
+  for (const [id, v] of Object.entries(m)) {
+    const r = spinSchema.safeParse(v);
+    if (r.success && id.length <= 64) out[id] = r.data;
+  }
+  return out;
+}
+
 /** Вид обуви из конфига; нет/битый — полки (как было). */
 export function readShoesView(raw: unknown): ShoesView {
   const v = raw && typeof raw === 'object' ? (raw as any).shoesView : undefined;

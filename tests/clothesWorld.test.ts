@@ -107,3 +107,11 @@ test('мир одежды: вид обуви — по умолчанию пол�
   assert.equal(clothesConfigSchema.safeParse({ shoesView: 'air' }).success, true);
   assert.equal(clothesConfigSchema.safeParse({ shoesView: 'fly' }).success, false);
 });
+
+test('обувь 360°: берём только правильные записи', async () => {
+  const { readShoe360 } = await import('../src/services/clothesWorld');
+  const cfg = { shoe360: { a: { base: 'https://x.app/shoe360/a', frames: 48 }, b: { base: 'nope', frames: 48 }, c: { base: 'https://x.app/c', frames: 2 } } };
+  assert.deepEqual(readShoe360(cfg), { a: { base: 'https://x.app/shoe360/a', frames: 48 } });
+  assert.deepEqual(readShoe360(null), {});
+  assert.deepEqual(readShoe360({}), {});
+});
