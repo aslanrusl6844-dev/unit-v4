@@ -476,10 +476,15 @@ showcasesAdminRouter.put('/:id/beauty-shelf', async (req, res) => {
     if (!parsed.success) return res.status(400).json({ error: 'Проверьте бьюти-полку', details: parsed.error.flatten() });
     const s: any = await prisma.showcase.findUnique({ where: { id: req.params.id } });
     if (!s) return res.status(404).json({ error: 'Витрина не найдена' });
+    const cur = readBeautyShelf(s.config);
+    if (parsed.data.rev !== cur.rev) {
+      return res.status(409).json({ error: 'Бьюти-полку уже изменили (другое окно или старая страница). Обновите страницу (Ctrl+F5) и повторите.' });
+    }
+    const next = { ...parsed.data, rev: (cur.rev ?? 0) + 1 };
     // Остальной config (разделы «Мира одежды») не трогаем.
-    const config = { ...(s.config && typeof s.config === 'object' ? s.config : {}), beautyShelf: parsed.data };
+    const config = { ...(s.config && typeof s.config === 'object' ? s.config : {}), beautyShelf: next };
     await prisma.showcase.update({ where: { id: s.id }, data: { config: config as any } });
-    res.json(parsed.data);
+    res.json(next);
   } catch (err: any) {
     fail(res, req, err, 'Не удалось сохранить бьюти-полку');
   }

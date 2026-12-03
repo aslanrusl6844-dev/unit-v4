@@ -30,3 +30,9 @@ test('бьюти-полка: свои товары, фото без фона, с
   assert.deepEqual(r.items, [{ sku: '1000002', img: 'https://x/2-cut.png' }]);
   assert.equal(beautyShelfSchema.safeParse({ enabled: true, bg: 'javascript:1' }).success, false);
 });
+
+test('бьюти-полка: номер правки — старых данных нет, начинается с 0', () => {
+  assert.equal(readBeautyShelf(null).rev, 0);
+  assert.equal(readBeautyShelf({ beautyShelf: { enabled: true, items: [] } }).rev, 0);
+  assert.equal(readBeautyShelf({ beautyShelf: { enabled: true, items: [], rev: 5 } }).rev, 5);
+});
