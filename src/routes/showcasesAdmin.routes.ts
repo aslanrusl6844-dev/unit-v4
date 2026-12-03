@@ -331,9 +331,10 @@ showcasesAdminRouter.post('/clothes-world/preset-icons', async (req, res) => {
     const sections = readClothesConfig(s.config);
     const key = sec as (typeof CLOTHES_SECTIONS)[number];
     const before = sections[key].icons.length;
-    sections[key] = { ...sections[key], icons: withPresetIcons(key, sections[key].icons) };
+    const replace = req.body?.replace === true;
+    sections[key] = { ...sections[key], icons: withPresetIcons(key, sections[key].icons, replace) };
     await prisma.showcase.update({ where: { id: s.id }, data: { config: { sections } as any } });
-    res.json({ ok: true, added: sections[key].icons.length - before, sections });
+    res.json({ ok: true, added: sections[key].icons.length - before, total: sections[key].icons.length, sections });
   } catch (err: any) {
     fail(res, req, err, 'Не удалось заготовить иконки');
   }

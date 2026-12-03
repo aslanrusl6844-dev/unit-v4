@@ -66,16 +66,35 @@ test('мир одежды: «в тренде» считает штуки и те
   assert.deepEqual(top, ['B', 'A']);
 });
 
-test('мир одежды: заготовка иконок не дублирует «Толстовка» и «Обувь»', async () => {
+test('мир одежды: заготовка иконок не дублирует «Толстовка»; фото и виды как в каталоге', async () => {
   const { withPresetIcons } = await import('../src/services/clothesWorld');
   const mine = [
-    { id: 'a', title: 'Обувь', img: null, category: 'Обувь', type: null, page: 'shoes' as const, banners: [] },
+    { id: 'a', title: 'Новая', img: null, category: null, type: null, page: 'list' as const, banners: [] },
     { id: 'b', title: 'Толстовка', img: null, category: 'Мужская одежда', type: 'Толстовка', page: 'list' as const, banners: [] },
   ];
   const out = withPresetIcons('men', mine);
   assert.equal(out[0].id, 'a');
-  assert.equal(out.filter((i) => /обувь/i.test(i.title)).length, 1);
   assert.equal(out.filter((i) => /толстовк/i.test(i.title)).length, 1);
-  assert.ok(out.some((i) => i.title === 'Брюки' && i.type?.includes('Штаны')));
+  const br = out.find((i) => i.title === 'Брюки')!;
+  assert.match(br.img!, /clothes-icons\/photo\/mc_bryuki\.jpg$/);
+  assert.ok(br.type!.split(', ').includes('Брюки'));
+  const sneakers = out.find((i) => i.title === 'Кроссовки')!;
+  assert.equal(sneakers.category, 'Обувь');
+  assert.equal(sneakers.page, 'shoes');
   assert.equal(withPresetIcons('men', out).length, out.length);
+});
+
+test('мир одежды: «обновить на фото-иконки» меняет заготовки, ручные и с баннерами оставляет', async () => {
+  const { withPresetIcons, clothesConfigSchema } = await import('../src/services/clothesWorld');
+  const old = [
+    { id: 'p-women-0-dress', title: 'Платья', img: 'https://x/dress.png', category: 'Женская одежда', type: 'Платья', page: 'list' as const, banners: [] },
+    { id: 'p-women-6-jeans', title: 'Джинсы', img: 'https://x/jeans.png', category: 'Женская одежда', type: 'Джинсы', page: 'list' as const, banners: [{ img: 'https://x/b.jpg' }] },
+    { id: 'my1', title: 'Новая', img: null, category: null, type: null, page: 'list' as const, banners: [] },
+  ];
+  const out = withPresetIcons('women', old, true);
+  assert.ok(!out.some((i) => i.id === 'p-women-0-dress'));
+  assert.ok(out.find((i) => i.title === 'Платья и сарафаны')!.img!.endsWith('wc_platya_i_sarafany.jpg'));
+  assert.equal(out.filter((i) => i.title === 'Джинсы').length, 1, 'джинсы с баннером остались, не задвоились');
+  assert.equal(out[out.length - 1].id, 'my1');
+  assert.ok(clothesConfigSchema.safeParse({ sections: { women: { icons: out } } }).success);
 });
