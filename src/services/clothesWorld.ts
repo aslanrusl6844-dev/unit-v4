@@ -50,7 +50,7 @@ export const clothesConfigSchema = z.object({
   shoesView: z.enum(SHOES_VIEWS).optional(),
 });
 
-/** 3D-поворот обуви: id товара → папка с кадрами по кругу (00.webp … NN.webp). */
+/** 3D-поворот обуви: артикул (sku) товара → папка с кадрами по кругу (00.webp … NN.webp). */
 const spinSchema = z.object({ base: z.string().url().max(500), frames: z.number().int().min(8).max(120) });
 export type ShoeSpin = z.infer<typeof spinSchema>;
 export function readShoe360(raw: unknown): Record<string, ShoeSpin> {

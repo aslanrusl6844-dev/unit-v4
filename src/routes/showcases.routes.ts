@@ -160,7 +160,7 @@ showcasesRouter.get('/clothes-world', async (_req, res) => {
       title: showcase?.title ?? 'Мир одежды',
       // Обувь: 'shelf' — полки с подсветкой, 'air' — «в воздухе» по дуге.
       shoesView: readShoesView(showcase?.config),
-      // Кроссовки, которые крутятся на 360° в шторке: id товара → кадры.
+      // Кроссовки, которые крутятся на 360° в шторке: sku товара → кадры.
       shoe360: readShoe360(showcase?.config),
       sections,
       brands: brands.map((b: any) => ({ name: b.name, logoUrl: b.logoUrl ?? null, description: b.description ?? null })),
