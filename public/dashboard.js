@@ -9369,7 +9369,10 @@ function wsOzonStoreStrip() {
 }
 
 function wsStatsHtml(group) {
-  if (group.mp === 'OZON' || group.mp === 'TEEZ') return wsPayoutHtml(group);
+  // Панель «Выплаты Ozon / Tez: <оптовик>» справа у полки пока убрана — забирала ширину,
+  // и на маленьком экране не было видно цену, комиссию, логистику, налог и прибыль.
+  // Вернуть: return wsPayoutHtml(group). Таблица «выкупы по дням» сверху остаётся.
+  if (group.mp === 'OZON' || group.mp === 'TEEZ') return '';
   wsEnsureStats();
   const box = (inner) => `<aside data-ws-stats="${wsEsc(group.key)}" style="flex:0 0 210px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-top:10px;font-size:12.5px">
       <div style="font-weight:600;margin-bottom:6px">Продажи: ${wsEsc(group.name)}</div>${inner}</aside>`;
