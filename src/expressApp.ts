@@ -1,5 +1,6 @@
 // test update 23.08
 // update 23.08-2
+import { envHandoffHandler } from './ops/envHandoff';
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
@@ -129,6 +130,9 @@ app.use((req, res, next) => {
 // видно "kaspi-14day-date-chunking" — новый код точно на сервере. Если
 // нет (или health вообще не отвечает) — деплой ещё не подхватил свежие
 // файлы, и проблему нужно искать в самой загрузке на GitHub/Vercel, а не в коде.
+// Временная зашифрованная передача настроек на сервер PS.kz (см. src/ops/envHandoff.ts).
+app.get('/api/ops/env-handoff', envHandoffHandler);
+
 app.get('/api/health', (_req, res) => res.json({
   ok: true,
   time: new Date().toISOString(),
