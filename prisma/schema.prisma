@@ -1442,3 +1442,11 @@ model ClothesBrand {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
+
+/// Ключи внешних сервисов (ИИ, SMS), которые меняются в админке «Настройки → Ключи сервисов».
+/// Значение из базы важнее переменной окружения.
+model ServiceKey {
+  name      String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+}

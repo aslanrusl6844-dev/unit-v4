@@ -7560,6 +7560,7 @@ async function loadTaxSettings() {
 }
 
 async function loadSettingsPage() {
+  loadServiceKeys().catch(() => {});
   wireKaspiStoreFormOnce();
   wireOzonStoreFormOnce();
   wireWbStoreFormOnce();
@@ -11993,4 +11994,53 @@ async function mmHangerFlip(slot) {
     st.textContent = 'Не получилось отразить: ' + err.message;
     st.style.color = 'var(--loss)';
   }
+}
+
+
+// =====================================================================
+// Настройки → Ключи сервисов (ИИ, SMS)
+// =====================================================================
+function skEsc(v) { return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+async function loadServiceKeys() {
+  const box = document.getElementById('serviceKeysList');
+  if (!box) return;
+  let list;
+  try { list = await api('/settings/service-keys'); } catch (e) { box.textContent = 'Не удалось загрузить: ' + e.message; return; }
+  box.innerHTML = list.map((k) => `
+    <div class="sk-row" data-sk="${skEsc(k.name)}" style="border:1px solid var(--border,#e5e7eb);border-radius:10px;padding:10px 12px;margin:8px 0">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <b>${skEsc(k.label)}</b>
+        <span style="color:${k.masked ? '#16a34a' : '#dc2626'}">${k.masked ? 'задан ' + skEsc(k.masked) : 'не задан'}${k.updatedAt ? ' · изменён ' + new Date(k.updatedAt).toLocaleString('ru-RU') : ''}</span>
+      </div>
+      <div style="color:#6b7280;font-size:12px;margin:2px 0 8px">${skEsc(k.name)} — ${skEsc(k.hint)}</div>
+      <form class="inline-form sk-form">
+        <input type="password" name="value" placeholder="Вставьте новый ключ" autocomplete="off" required style="flex:3 1 260px" />
+        <button class="btn btn--accent" type="submit">Сохранить</button>
+        ${k.canTest ? '<button class="btn sk-test" type="button">Проверить</button>' : ''}
+      </form>
+      <div class="sk-msg" style="font-size:13px;margin-top:6px"></div>
+    </div>`).join('');
+  box.querySelectorAll('.sk-row').forEach((row) => {
+    const name = row.dataset.sk;
+    const msg = row.querySelector('.sk-msg');
+    row.querySelector('.sk-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const input = ev.target.elements.value;
+      msg.textContent = 'Сохраняю…';
+      try {
+        const r = await api('/settings/service-keys/' + encodeURIComponent(name), { method: 'PUT', body: JSON.stringify({ value: input.value }) });
+        input.value = '';
+        msg.textContent = r.test ? (r.test.ok ? '✓ Сохранено. ' : '⚠️ Сохранено, но: ') + r.test.message : '✓ Сохранено';
+        msg.style.color = !r.test || r.test.ok ? '#16a34a' : '#dc2626';
+        setTimeout(loadServiceKeys, 2500);
+      } catch (e) { msg.textContent = 'Ошибка: ' + e.message; msg.style.color = '#dc2626'; }
+    });
+    const t = row.querySelector('.sk-test');
+    if (t) t.addEventListener('click', async () => {
+      msg.textContent = 'Проверяю…'; msg.style.color = '';
+      try { const r = await api('/settings/service-keys/' + encodeURIComponent(name) + '/test', { method: 'POST' }); msg.textContent = r.message; msg.style.color = r.ok ? '#16a34a' : '#dc2626'; }
+      catch (e) { msg.textContent = 'Ошибка: ' + e.message; msg.style.color = '#dc2626'; }
+    });
+  });
 }
