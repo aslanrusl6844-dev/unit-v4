@@ -1,5 +1,6 @@
 // test update 23.08
 // update 23.08-2
+import { refreshServiceKeys } from './services/serviceKeys';
 import { envHandoffHandler } from './ops/envHandoff';
 import express from 'express';
 import cors from 'cors';
@@ -130,6 +131,9 @@ app.use((req, res, next) => {
 // видно "kaspi-14day-date-chunking" — новый код точно на сервере. Если
 // нет (или health вообще не отвечает) — деплой ещё не подхватил свежие
 // файлы, и проблему нужно искать в самой загрузке на GitHub/Vercel, а не в коде.
+// Ключи сервисов из базы (Настройки → Ключи сервисов) подставляются в process.env, не чаще раза в минуту.
+app.use((_req, _res, next) => { refreshServiceKeys().finally(() => next()); });
+
 // Временная зашифрованная передача настроек на сервер PS.kz (см. src/ops/envHandoff.ts).
 app.get('/api/ops/env-handoff', envHandoffHandler);
 

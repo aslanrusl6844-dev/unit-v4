@@ -1,0 +1,85 @@
+import { prisma } from '../db/prisma';
+import { env } from '../config/env';
+import { logger } from '../utils/logger';
+
+/**
+ * Ключи сервисов, которые владелец меняет сам в админке («Настройки → Ключи сервисов»),
+ * без Vercel и без перезапуска: значение из базы подставляется в process.env.
+ */
+export const SERVICE_KEYS = [
+  { name: 'ANTHROPIC_API_KEY', label: 'Claude (Anthropic) — Баурсак, Озон-бот, карточки', hint: 'console.anthropic.com → API Keys, начинается на sk-ant-', test: true },
+  { name: 'GEMINI_API_KEY', label: 'Gemini — голосовые сообщения, картинки', hint: 'aistudio.google.com → Get API key' },
+  { name: 'OPENAI_API_KEY', label: 'OpenAI — запасной для голоса и картинок', hint: 'platform.openai.com → API keys, начинается на sk-' },
+  { name: 'SMS_API_KEY', label: 'SMS (SMSC) — коды входа', hint: 'логин:пароль от smsc.kz' },
+] as const;
+export type ServiceKeyName = (typeof SERVICE_KEYS)[number]['name'];
+const NAMES = new Set<string>(SERVICE_KEYS.map((k) => k.name));
+export const isServiceKeyName = (n: string): n is ServiceKeyName => NAMES.has(n);
+
+/** Показываем только хвост: «•••• 1a2b». */
+export function maskKey(v: string | undefined | null): string | null {
+  const s = (v ?? '').trim();
+  if (!s) return null;
+  return s.length <= 8 ? '••••' : `•••• ${s.slice(-4)}`;
+}
+
+export function applyServiceKey(name: ServiceKeyName, value: string, target: NodeJS.ProcessEnv = process.env) {
+  target[name] = value;
+  if (target === process.env && name === 'SMS_API_KEY') (env as any).smsApiKey = value;
+}
+
+let loadedAt = 0;
+let loading: Promise<void> | null = null;
+
+/** Подтянуть ключи из базы (не чаще раза в минуту). Ошибки не ломают запросы. */
+export function refreshServiceKeys(force = false): Promise<void> {
+  if (!force && Date.now() - loadedAt < 60_000) return Promise.resolve();
+  if (loading) return loading;
+  loading = (async () => {
+    try {
+      const rows = await prisma.serviceKey.findMany();
+      for (const r of rows) if (isServiceKeyName(r.name) && r.value) applyServiceKey(r.name, r.value);
+      loadedAt = Date.now();
+    } catch (err: any) {
+      logger.warn({ err: String(err?.message ?? err) }, '[ServiceKeys] не удалось прочитать ключи из базы');
+      loadedAt = Date.now();
+    } finally {
+      loading = null;
+    }
+  })();
+  return loading;
+}
+
+export async function listServiceKeys() {
+  await refreshServiceKeys(true);
+  const rows = await prisma.serviceKey.findMany();
+  const byName = new Map(rows.map((r) => [r.name, r]));
+  return SERVICE_KEYS.map((k) => ({
+    name: k.name, label: k.label, hint: k.hint, canTest: 'test' in k && k.test === true,
+    masked: maskKey(process.env[k.name]),
+    source: byName.has(k.name) ? 'admin' : process.env[k.name] ? 'server' : null,
+    updatedAt: byName.get(k.name)?.updatedAt ?? null,
+  }));
+}
+
+export async function saveServiceKey(name: ServiceKeyName, value: string) {
+  const v = value.trim();
+  await prisma.serviceKey.upsert({ where: { name }, create: { name, value: v }, update: { value: v } });
+  applyServiceKey(name, v);
+}
+
+/** Проверка ключа Anthropic: минимальный запрос к API. */
+export async function testAnthropicKey(key = process.env.ANTHROPIC_API_KEY, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; message: string }> {
+  if (!key) return { ok: false, message: 'Ключ не задан' };
+  try {
+    const r = await fetchImpl('https://api.anthropic.com/v1/models?limit=1', {
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, signal: AbortSignal.timeout(15_000),
+    });
+    if (r.ok) return { ok: true, message: 'Ключ работает ✓' };
+    if (r.status === 401) return { ok: false, message: 'Ключ неверный или удалён (401)' };
+    if (r.status === 403) return { ok: false, message: 'Нет доступа (403) — проверьте баланс/лимиты в console.anthropic.com' };
+    return { ok: false, message: `Anthropic ответил ${r.status}` };
+  } catch (err: any) {
+    return { ok: false, message: `Нет связи с Anthropic: ${String(err?.message ?? err)}` };
+  }
+}

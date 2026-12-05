@@ -1,4 +1,5 @@
 import dayjs from 'dayjs';
+import { refreshServiceKeys } from '../services/serviceKeys';
 import { syncKaspiOrders, syncOzonOrders, syncWbOrders, syncOzonPrices } from '../services/sync.service';
 import { runRepricingCycle } from '../services/repricer.service';
 import { prisma } from '../db/prisma';
@@ -76,6 +77,7 @@ export async function runReplayPurge() {
 
 /** Озон-менеджер: утренний / вечерний отчёт владельцу в Telegram. */
 export async function runOzonBotReport(kind: 'morning' | 'evening') {
+  await refreshServiceKeys(true);
   const { sendOzonBotReport } = await import('../routes/ozonBot.routes');
   return sendOzonBotReport(kind);
 }
