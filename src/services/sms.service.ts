@@ -2,7 +2,7 @@ import { env } from '../config/env';
 import { logger } from '../utils/logger';
 
 /**
- * Отправка SMS через SMSC.kz — единственный провайдер пока
+ * Отправка SMS через SMSC.kz — единственный провайдер пока. Ключ — API-ключ или «логин:пароль».
  * (SMS_PROVIDER=smsc). Ключ шлём в теле POST-запроса (не в URL строкой) —
  * он может содержать спецсимволы вроде "$", а form-urlencoded тело всегда
  * кодируется корректно, в отличие от руками собранной query-строки.
@@ -23,8 +23,14 @@ export async function sendSms(phone: string, text: string): Promise<boolean> {
   }
 
   try {
+    // В админке ключ можно вставить двумя способами: API-ключ SMSC или «логин:пароль» от кабинета smsc.kz.
+    const key = env.smsApiKey.trim();
+    const sep = key.indexOf(':');
+    const auth: Record<string, string> = sep > 0
+      ? { login: key.slice(0, sep), psw: key.slice(sep + 1) }
+      : { apikey: key };
     const params = new URLSearchParams({
-      apikey: env.smsApiKey,
+      ...auth,
       phones: phone,
       mes: text,
       charset: 'utf-8',
