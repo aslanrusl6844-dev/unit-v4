@@ -19,10 +19,33 @@ process.env.LOGIN_TEST_CODES = '77005550000:4821, 77005550001:0007';
 type Row = Record<string, any>;
 let devices: Row[] = [];
 let codes: Row[] = [];
+let yardShops: string[] = [];
+let calls: string[] = [];
+const rec = (name: string) => async (a: Row) => { calls.push(name + ':' + JSON.stringify(a.where)); return { count: 1 }; };
+const none = async () => null;
 const stub: Row = {
   shopCustomerPushToken: {
     findUnique: async (a: Row) => { const r = devices.find((x) => x.phone === a.where.phone); return r ? { ...r } : null; },
+    deleteMany: async (a: Row) => { const n = devices.length; devices = devices.filter((x) => x.phone !== a.where.phone); return { count: n - devices.length }; },
   },
+  yardShop: { findUnique: async (a: Row) => (yardShops.includes(a.where.phone) ? { phone: a.where.phone } : null) },
+  creator: { findUnique: none },
+  courier: { findUnique: none },
+  pushToken: { deleteMany: rec('pushToken') },
+  shopReview: { deleteMany: rec('shopReview') },
+  yardShopMessage: { deleteMany: rec('yardShopMessage') },
+  cartReminder: { deleteMany: rec('cartReminder') },
+  liveFollow: { deleteMany: rec('liveFollow') },
+  liveReminder: { deleteMany: rec('liveReminder') },
+  supportChat: { deleteMany: rec('supportChat') },
+  shopEvent: { updateMany: rec('shopEvent') },
+  shopOrder: {
+    findMany: async () => [{ id: 'o1', phone: '+7 (700) 111-22-33' }, { id: 'o2', phone: '+7 700 999 22 33' }],
+    updateMany: async (a: Row) => { calls.push('shopOrder:' + JSON.stringify(a.where) + JSON.stringify(a.data)); return { count: a.where.id.in.length }; },
+  },
+  shopReturn: { updateMany: rec('shopReturn') },
+  yardOrder: { updateMany: rec('yardOrder') },
+  wowMembership: { updateMany: rec('wowMembership') },
   shopLoginCode: {
     findUnique: async (a: Row) => { const r = codes.find((x) => x.phone === a.where.phone); return r ? { ...r } : null; },
     upsert: async (a: Row) => {
@@ -96,7 +119,7 @@ before(async () => {
   port = (server.address() as any).port;
 });
 after(() => new Promise<void>((r) => server.close(() => r())));
-beforeEach(() => { devices = [{ phone: '77001112233', token: 'ExponentPushToken[known]' }]; codes = []; expoCalls = []; expoOk = true; smsCalls = []; smsOk = true; });
+beforeEach(() => { devices = [{ phone: '77001112233', token: 'ExponentPushToken[known]' }]; codes = []; yardShops = []; calls = []; expoCalls = []; expoOk = true; smsCalls = []; smsOk = true; });
 
 describe('POST /auth/request-code', () => {
   test('известный номер: код уходит пушем на его устройство, платное SMS не тратится, в ответе кода нет', async () => {
@@ -237,5 +260,48 @@ describe('тестовые номера (LOGIN_TEST_CODES)', () => {
     const real = /(\d{4})/.exec(String(smsCalls[0].text))![1];
     const other = real === '4821' ? '4822' : '4821';
     assert.equal((await call('/api/shop/auth/verify-code', { phone: '+77009998877', code: other })).status, 400);
+  });
+});
+
+describe('POST /auth/delete-account', () => {
+  test('с верным кодом: удаляет токен и отзывы, заказы обезличивает только свои', async () => {
+    await call('/api/shop/auth/request-code', { phone: '+77001112233' });
+    const r = await call('/api/shop/auth/delete-account', { phone: '+7 700 111 22 33', code: sentCode() });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(devices.length, 0, 'push-токен удалён');
+    assert.ok(calls.some((c) => c.startsWith('shopReview:{"authorPhone":"77001112233"}')));
+    const ord = calls.find((c) => c.startsWith('shopOrder:'))!;
+    assert.ok(ord.includes('"o1"') && !ord.includes('"o2"'), 'чужой заказ с похожими цифрами не трогаем');
+    assert.ok(ord.includes('"customerName":"Удалён"') && ord.includes('"phone":"deleted"'));
+    assert.equal(r.json.anonymized.orders, 1);
+  });
+  test('неверный код: 400, ничего не удаляется', async () => {
+    await call('/api/shop/auth/request-code', { phone: '+77001112233' });
+    const code = sentCode();
+    const r = await call('/api/shop/auth/delete-account', { phone: '+77001112233', code: code === '1234' ? '4321' : '1234' });
+    assert.equal(r.status, 400);
+    assert.equal(devices.length, 1);
+    assert.equal(calls.length, 0);
+  });
+  test('без запрошенного кода: 400', async () => {
+    const r = await call('/api/shop/auth/delete-account', { phone: '+77001112233', code: '1234' });
+    assert.equal(r.status, 400);
+    assert.equal(calls.length, 0);
+  });
+  test('тестовый номер удалить нельзя: 403', async () => {
+    await call('/api/shop/auth/request-code', { phone: '+77005550000' });
+    const r = await call('/api/shop/auth/delete-account', { phone: '+77005550000', code: '4821' });
+    assert.equal(r.status, 403);
+    assert.equal(r.json.reason, 'test_account');
+    assert.equal(calls.length, 0);
+  });
+  test('владелец магазина «Двора»: 409, удаляем вручную', async () => {
+    yardShops = ['77001112233'];
+    await call('/api/shop/auth/request-code', { phone: '+77001112233' });
+    const r = await call('/api/shop/auth/delete-account', { phone: '+77001112233', code: sentCode() });
+    assert.equal(r.status, 409);
+    assert.equal(r.json.reason, 'has_business');
+    assert.equal(devices.length, 1);
+    assert.equal(calls.length, 0);
   });
 });

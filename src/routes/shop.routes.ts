@@ -20,6 +20,7 @@ import { sendPickupCodePush } from '../lib/expoPush';
 import { buildDelivery } from '../services/deliveryProgress';
 import { searchStreets } from '../services/streets.service';
 import { sendBroadcast } from '../services/pushBroadcast.service';
+import { businessRolesOf, deleteCustomerAccount } from '../services/accountDeletion.service';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { deliveryFeeFor, deliveryFeeOfOrder } from '../config/shopDelivery';
 import { fiscalizeOrder, ofdReceiptUrl, rekassaAuto } from '../services/rekassa.service';
@@ -1996,6 +1997,52 @@ shopRouter.post('/auth/verify-code', async (req, res) => {
   } catch (err: any) {
     logger.error({ err }, '[LoginCode] POST /auth/verify-code упал');
     res.status(500).json({ error: 'Не удалось проверить код', details: String(err?.message ?? err) });
+  }
+});
+
+const deleteAccountSchema = z.object({ phone: z.string().min(1), code: z.string().regex(/^\d{4}$/) });
+
+/**
+ * Удаление аккаунта из приложения (требование Google Play). Покупатель сначала запрашивает обычный код
+ * (/auth/request-code), потом присылает его сюда: без кода с телефона чужой номер не удалить.
+ * Тестовые номера (LOGIN_TEST_CODES) не удаляются — ими входят проверяющие Google.
+ * Магазин «Двора», креатор, курьер — 409, удаляем вручную по письму (у них товары, эфиры, выплаты).
+ */
+shopRouter.post('/auth/delete-account', async (req, res) => {
+  const parsed = deleteAccountSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', reason: 'wrong_code' });
+  const phone = normalizePhone(parsed.data.phone);
+  if (!phone) return res.status(400).json({ error: 'Некорректный номер телефона', reason: 'invalid_phone' });
+  if (loginTestCode(phone)) {
+    return res.status(403).json({ error: 'Тестовый аккаунт удалить нельзя', reason: 'test_account' });
+  }
+  try {
+    const row = await prisma.shopLoginCode.findUnique({ where: { phone } });
+    if (!row || row.expiresAt.getTime() < Date.now()) {
+      return res.status(400).json({ error: 'Код истёк или не запрашивался. Запросите новый', reason: 'expired' });
+    }
+    if (row.attempts >= LOGIN_CODE_MAX_ATTEMPTS) {
+      return res.status(429).json({ error: 'Слишком много попыток. Запросите новый код', reason: 'too_many' });
+    }
+    const given = Buffer.from(loginCodeHash(phone, parsed.data.code));
+    const stored = Buffer.from(row.codeHash);
+    if (given.length !== stored.length || !timingSafeEqual(given, stored)) {
+      await prisma.shopLoginCode.update({ where: { phone }, data: { attempts: row.attempts + 1 } });
+      return res.status(400).json({ error: 'Неверный код', reason: 'wrong_code' });
+    }
+    const roles = await businessRolesOf(phone);
+    if (roles.length) {
+      await prisma.shopLoginCode.deleteMany({ where: { phone } });
+      return res.status(409).json({
+        error: 'У вас есть магазин во «Дворе», профиль креатора или курьера. Напишите на aslantuskeev@gmail.com — удалим вручную',
+        reason: 'has_business', roles,
+      });
+    }
+    const report = await deleteCustomerAccount(phone);
+    res.json({ ok: true, ...report });
+  } catch (err: any) {
+    logger.error({ err }, '[Account] POST /auth/delete-account упал');
+    res.status(500).json({ error: 'Не удалось удалить аккаунт. Попробуйте позже' });
   }
 });
 
