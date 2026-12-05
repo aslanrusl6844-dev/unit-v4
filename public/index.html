@@ -1736,7 +1736,7 @@
             <input name="bin" placeholder="БИН (необязательно)" />
             <input name="contactPhone" placeholder="Телефон (необязательно)" />
             <input name="contactEmail" type="email" placeholder="Email (необязательно)" />
-            <input name="apiToken" type="password" placeholder="Токен (X-Auth-Token) — обязательно" required style="flex:2 1 240px" />
+            <input name="apiToken" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="Токен (X-Auth-Token) — обязательно" required style="flex:2 1 240px" />
             <input name="merchantUid" placeholder="Merchant ID (необязательно)" />
             <button class="btn btn--accent" type="submit">Сохранить магазин</button>
           </form>
@@ -1751,7 +1751,7 @@
           <div id="ozonStoreCurrent" class="panel__hint" style="margin-bottom:12px">Магазин ещё не добавлен.</div>
           <form class="inline-form" id="ozonStoreForm">
             <input name="clientId" placeholder="Client-Id — только цифры, обязательно" pattern="[0-9]+" title="Client-Id состоит только из цифр — это числовой ID из кабинета Ozon" required />
-            <input name="apiKey" type="password" placeholder="Api-Key — обязательно" required style="flex:2 1 240px" />
+            <input name="apiKey" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="Api-Key — обязательно" required style="flex:2 1 240px" />
             <button class="btn btn--accent" type="submit">Сохранить / Подключить Ozon</button>
           </form>
           <p class="panel__hint">
@@ -1765,7 +1765,7 @@
           <div class="panel__head"><h2>Магазин Wildberries</h2></div>
           <div id="wbStoreCurrent" class="panel__hint" style="margin-bottom:12px">Магазин ещё не добавлен.</div>
           <form class="inline-form" id="wbStoreForm">
-            <input name="apiToken" type="password" placeholder="API-ключ (токен) — обязательно" required style="flex:2 1 320px" />
+            <input name="apiToken" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="API-ключ (токен) — обязательно" required style="flex:2 1 320px" />
             <button class="btn btn--accent" type="submit">Сохранить / Подключить WB</button>
           </form>
           <p class="panel__hint">
@@ -1796,7 +1796,7 @@
           <div id="teezStoreCurrent" class="panel__hint" style="margin-bottom:12px">Магазин ещё не добавлен.</div>
           <form class="inline-form" id="teezStoreForm">
             <input name="clientId" placeholder="Client ID — обязательно" required style="flex:1 1 220px" />
-            <input name="clientSecret" type="password" placeholder="Ключ API (Client Secret) — обязательно" required style="flex:2 1 320px" />
+            <input name="clientSecret" type="password" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="Ключ API (Client Secret) — обязательно" required style="flex:2 1 320px" />
             <button class="btn btn--accent" type="submit">Сохранить / Подключить Tez</button>
           </form>
           <p class="panel__hint">

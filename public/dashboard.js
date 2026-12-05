@@ -12015,7 +12015,7 @@ async function loadServiceKeys() {
       </div>
       <div style="color:#6b7280;font-size:12px;margin:2px 0 8px">${skEsc(k.name)} — ${skEsc(k.hint)}</div>
       <form class="inline-form sk-form">
-        <input type="password" name="value" placeholder="Вставьте новый ключ" autocomplete="off" required style="flex:3 1 260px" />
+        <input type="password" name="value" placeholder="Вставьте новый ключ" autocomplete="new-password" data-lpignore="true" data-1p-ignore required style="flex:3 1 260px" />
         <button class="btn btn--accent" type="submit">Сохранить</button>
         ${k.canTest ? '<button class="btn sk-test" type="button">Проверить</button>' : ''}
       </form>
