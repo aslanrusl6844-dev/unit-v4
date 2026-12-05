@@ -41,3 +41,28 @@ describe('sendSms: ответ SMSC', () => {
     globalThis.fetch = realFetch;
   });
 });
+
+describe('sendSms: способ входа в SMSC', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { env } = require('../src/config/env');
+  test('API-ключ уходит как apikey', async () => {
+    env.smsApiKey = 'abc123key';
+    stub(JSON.stringify({ id: 1, cnt: 1 }));
+    await sendSms('77001112233', 'x');
+    const b = new URLSearchParams(lastBody);
+    assert.equal(b.get('apikey'), 'abc123key');
+    assert.equal(b.get('login'), null);
+    globalThis.fetch = realFetch;
+  });
+  test('«логин:пароль» уходит как login + psw (пароль может содержать двоеточие)', async () => {
+    env.smsApiKey = 'mymarket:pa:ss$1';
+    stub(JSON.stringify({ id: 1, cnt: 1 }));
+    await sendSms('77001112233', 'x');
+    const b = new URLSearchParams(lastBody);
+    assert.equal(b.get('login'), 'mymarket');
+    assert.equal(b.get('psw'), 'pa:ss$1');
+    assert.equal(b.get('apikey'), null);
+    globalThis.fetch = realFetch;
+    env.smsApiKey = 'test-sms-key';
+  });
+});
