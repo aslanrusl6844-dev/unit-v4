@@ -37,6 +37,18 @@ async function getOzonCredentials(): Promise<OzonCredentials | null> {
   return null;
 }
 
+/** Ключ «Client-Id:Api-Key» одной строкой (можно через пробел или перенос) → пара. */
+export function parseOzonKeyPair(v: string | undefined | null): { clientId: string; apiKey: string } | null {
+  const m = String(v ?? '').trim().match(/^(\d{3,})\s*[:;\s]\s*([\w-]{8,})$/);
+  return m ? { clientId: m[1], apiKey: m[2] } : null;
+}
+
+/** Магазин друга (Озон-бот): ключ FRIEND_OZON_KEY из «Ключей сервисов» в админке. */
+async function getFriendOzonCredentials(): Promise<OzonCredentials | null> {
+  const pair = parseOzonKeyPair(process.env.FRIEND_OZON_KEY);
+  return pair ? { ...pair, baseUrl: env.ozon.baseUrl } : null;
+}
+
 export interface OzonPostingFinance {
   commission: number;
   logistics: number;
@@ -224,13 +236,15 @@ export interface OzonFboStockRow { sku: string; offerId: string; name: string; w
 export interface OzonFboPosting { postingNumber: string; status: string; createdAt: string | null; offerId: string; name: string; quantity: number; price: number }
 
 export class OzonClient {
+  constructor(private readonly credentials: () => Promise<OzonCredentials | null> = getOzonCredentials) {}
+
   async isConfigured(): Promise<boolean> {
-    const creds = await getOzonCredentials();
+    const creds = await this.credentials();
     return Boolean(creds?.clientId && creds?.apiKey);
   }
 
   private async getHttp(): Promise<AxiosInstance> {
-    const creds = await getOzonCredentials();
+    const creds = await this.credentials();
     if (!creds) {
       throw new Error('Ozon API не настроен: добавьте магазин в разделе «Настройки» или задайте OZON_CLIENT_ID/OZON_API_KEY в .env');
     }
@@ -614,6 +628,25 @@ export class OzonClient {
       }
     }
     return out;
+  }
+
+  /** Товары по SKU Ozon (число из ссылки ozon.kz/product/…-SKU) → артикул и название. */
+  async fetchProductsBySku(skus: string[]): Promise<Array<{ offerId: string; name: string; sku: string }>> {
+    const ids = skus.map((x) => String(x).trim()).filter((x) => /^\d{3,}$/.test(x)).slice(0, 100);
+    if (!ids.length) return [];
+    const http = await this.getHttp();
+    const r = await http.post('/v3/product/info/list', { sku: ids });
+    return (r.data?.items ?? []).filter((it: any) => it?.offer_id).map((it: any) => ({
+      offerId: String(it.offer_id), name: String(it.name ?? ''),
+      sku: String((it.sources ?? []).map((x: any) => x?.sku).find(Boolean) ?? it.sku ?? ''),
+    }));
+  }
+
+  /** Проверка ключа: один товар из списка. */
+  async ping(): Promise<number> {
+    const http = await this.getHttp();
+    const r = await http.post('/v3/product/list', { filter: { visibility: 'ALL' }, last_id: '', limit: 1 });
+    return Number(r.data?.result?.total ?? r.data?.total ?? 0);
   }
 
   /** Рейтинг контента карточек (/v1/product/rating-by-sku): что выполнено, что улучшить. */
@@ -1158,6 +1191,21 @@ export class OzonClient {
 }
 
 export const ozonClient = new OzonClient();
+/** Второй магазин — «Озон друга» (только для Озон-бота: карточки, цены, отгрузки). */
+export const friendOzonClient = new OzonClient(getFriendOzonCredentials);
+
+/** Проверить ключ «Client-Id:Api-Key» до сохранения. */
+export async function testOzonKeyPair(value: string | undefined): Promise<{ ok: boolean; message: string }> {
+  const pair = parseOzonKeyPair(value);
+  if (!pair) return { ok: false, message: 'Формат: Client-Id:Api-Key (через двоеточие)' };
+  try {
+    const total = await new OzonClient(async () => ({ ...pair, baseUrl: env.ozon.baseUrl })).ping();
+    return { ok: true, message: `Ключ работает ✓ (товаров в кабинете: ${total})` };
+  } catch (err: any) {
+    const st = err?.response?.status;
+    return { ok: false, message: st === 401 || st === 403 ? `Ozon не принял ключ (${st}) — проверьте Client-Id и Api-Key` : `Ozon ответил: ${st ?? String(err?.message ?? err).slice(0, 120)}` };
+  }
+}
 
 /**
  * Цена, по которой товар СЕЙЧАС продаётся на Ozon: если действует акция продавца,

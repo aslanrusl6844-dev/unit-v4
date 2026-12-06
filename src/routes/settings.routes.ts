@@ -6,6 +6,7 @@ import { getTeezStore, saveTeezStore } from '../handlers/teezStore';
 import { getYandexCloudStore, saveYandexCloudStore } from '../handlers/yandexCloudStore';
 import { getTaxSettings, saveTaxSettings } from '../handlers/taxSettings';
 import { isServiceKeyName, listServiceKeys, saveServiceKey, testAnthropicKey } from '../services/serviceKeys';
+import { testOzonKeyPair } from '../integrations/ozon.client';
 
 export const settingsRouter = Router();
 
@@ -80,11 +81,12 @@ settingsRouter.put('/service-keys/:name', async (req, res) => {
   const value = typeof req.body?.value === 'string' ? req.body.value.trim() : '';
   if (value.length < 8 || value.length > 500) return res.status(400).json({ error: 'Ключ должен быть от 8 до 500 символов' });
   await saveServiceKey(name, value);
-  const test = name === 'ANTHROPIC_API_KEY' ? await testAnthropicKey(value) : null;
+  const test = name === 'ANTHROPIC_API_KEY' ? await testAnthropicKey(value) : name === 'FRIEND_OZON_KEY' ? await testOzonKeyPair(value) : null;
   res.json({ ok: true, test });
 });
 
 settingsRouter.post('/service-keys/:name/test', async (req, res) => {
-  if (req.params.name !== 'ANTHROPIC_API_KEY') return res.status(400).json({ error: 'Проверка есть только для Claude' });
+  if (req.params.name === 'FRIEND_OZON_KEY') return res.json(await testOzonKeyPair(process.env.FRIEND_OZON_KEY));
+  if (req.params.name !== 'ANTHROPIC_API_KEY') return res.status(400).json({ error: 'Проверка есть только для Claude и Ozon друга' });
   res.json(await testAnthropicKey());
 });

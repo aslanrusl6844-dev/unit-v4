@@ -1,8 +1,8 @@
 import dayjs from 'dayjs';
 import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
-import { ozonClient } from '../integrations/ozon.client';
-import { cardAudit, cardChanges, cardRevert, cardUpdate, priceCheck } from './ozonAnalyst.service';
+import { ozonClient, type OzonClient } from '../integrations/ozon.client';
+import { cardAudit, cardChanges, cardRevert, cardUpdate, clientFor, findProduct, priceCheck, storeLabel, type OzonStoreKey } from './ozonAnalyst.service';
 import { getByProduct, getSummary, NON_SALE_STATUSES } from './analytics.service';
 import { syncOzonOrders } from './sync.service';
 import { getTaxRatePct } from '../handlers/taxSettings';
@@ -53,9 +53,9 @@ async function costByOffer(offerIds: string[]): Promise<Map<string, { cost: numb
 // ---------------------------------------------------------------- данные (инструменты бота)
 
 /** Отгрузки FBS: просроченные, сегодня, завтра, позже — по сроку shipment_date. */
-export async function fbsToShip() {
+export async function fbsToShip(c: OzonClient = ozonClient) {
   const now = new Date();
-  const posts = await ozonClient.fetchFbsPostings(dayjs(now).subtract(30, 'day').toDate(), dayjs(now).add(1, 'day').toDate());
+  const posts = await c.fetchFbsPostings(dayjs(now).subtract(30, 'day').toDate(), dayjs(now).add(1, 'day').toDate());
   const open = posts.filter((p) => FBS_TO_SHIP.includes(p.status));
   const todayEnd = almatyEndOfDay(almatyNow().format('YYYY-MM-DD'));
   const tomorrowEnd = dayjs(todayEnd).add(1, 'day').toDate();
@@ -166,8 +166,8 @@ export async function periodReport(fromStr: string, toStr: string) {
 }
 
 /** Возвраты Ozon за N дней: где сейчас, причина, сумма. */
-export async function returnsList(days = 7) {
-  const rows = await ozonClient.fetchReturns(dayjs().subtract(days, 'day').toDate(), new Date());
+export async function returnsList(days = 7, c: OzonClient = ozonClient) {
+  const rows = await c.fetchReturns(dayjs().subtract(days, 'day').toDate(), new Date());
   const byStatus: Record<string, number> = {};
   for (const r of rows) byStatus[r.status || '—'] = (byStatus[r.status || '—'] ?? 0) + 1;
   return {
@@ -180,15 +180,15 @@ export async function returnsList(days = 7) {
 }
 
 /** Остатки на складах Ozon (FBO) и на сколько дней хватит при продажах за 14 дней. */
-export async function fboStock() {
-  const stocks = await ozonClient.fetchFboStocks();
+export async function fboStock(c: OzonClient = ozonClient) {
+  const stocks = await c.fetchFboStocks();
   const by = new Map<string, { offerId: string; name: string; free: number }>();
   for (const s of stocks) {
     const cur = by.get(s.offerId) ?? { offerId: s.offerId, name: s.name, free: 0 };
     cur.free += s.free;
     by.set(s.offerId, cur);
   }
-  const sales = await ozonClient.fetchFboPostings(dayjs().subtract(14, 'day').toDate(), new Date()).catch(() => []);
+  const sales = await c.fetchFboPostings(dayjs().subtract(14, 'day').toDate(), new Date()).catch(() => []);
   const sold = new Map<string, number>();
   for (const r of sales) if (!/cancel/i.test(r.status)) sold.set(r.offerId, (sold.get(r.offerId) ?? 0) + r.quantity);
   const items = [...by.values()].map((x) => {
@@ -359,15 +359,38 @@ export const OZON_TOOLS = [
   { name: 'fbo_stock', description: 'Остатки на складах Ozon (FBO) и на сколько дней хватит; что заканчивается.', input_schema: { type: 'object', properties: {} } },
   { name: 'show_photos', description: 'Отправить в чат товары ФОТОГРАФИЯМИ с количеством (одно фото на товар, одинаковые сложены): kind=today — всё, что сдать СЕГОДНЯ и просроченное (собранное и нет), с номерами заказов и количеством (просят «что отгрузить сегодня»); kind=ship — заказы FBS «Готовы к отгрузке» (накладные сделаны; новые несобранные не входят), у каждого фото номера заказов и количество (просят «что отгрузить», «фото и номер заказа», «отгрузка»); kind=collect — что собрать у оптовиков под несобранные заказы; kind=sold — что продалось за день. Используй, когда просят «покажи с фото», «вытащи сюда», «что собрать у оптовиков», «какие товары продались». После вызова фото уже в чате — напиши только короткий итог.', input_schema: { type: 'object', properties: { kind: { type: 'string', enum: ['today', 'ship', 'collect', 'sold'] }, date: { type: 'string', description: 'YYYY-MM-DD для sold, пусто — сегодня' } }, required: ['kind'] } },
   { name: 'pick_list', description: 'Список сборки с номерами (после show_photos ship/collect): action=done — отметить собранными номера (владелец пишет «собрал 2 и 5», «убери 3»); action=undo — вернуть номера в список; action=left — что осталось собрать (текстом); action=left_photos — прислать ФОТО ещё не собранных (с теми же номерами), когда просят «фото того, что не собрал». Ответ — готовый текст, перешли его как есть.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['done', 'undo', 'left', 'left_photos'] }, numbers: { type: 'array', items: { type: 'number' } } }, required: ['action'] } },
-  { name: 'card_audit', description: 'Разбор карточки товара Ozon по артикулу (offer_id): рейтинг контента Ozon и что не выполнено, число фото, описание, заполненные и ПУСТЫЕ характеристики (botCanFill — можно заполнить самому). Для недельного разбора и вопросов «почему товар плохо продаётся / низко в поиске».', input_schema: { type: 'object', properties: { offer_id: { type: 'string' } }, required: ['offer_id'] } },
+  { name: 'find_product', description: 'Найти товар выбранного магазина, когда владелец назвал его НЕ артикулом продавца: часть названия («чайник», «Fruit Crush»), SKU Ozon (длинное число), ссылка ozon.kz/…/product/…, или непонятный номер. Возвращает offerId (артикул) для card_audit/price_check. Если совпадений несколько — кнопки с вариантами уже прикреплены к ответу: перечисли их коротко и попроси нажать нужную, не разбирай все.', input_schema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } },
+  { name: 'card_audit', description: 'Разбор карточки товара Ozon по артикулу (offer_id; не знаешь артикул — сначала find_product): рейтинг контента Ozon и что не выполнено, число фото, описание, заполненные и ПУСТЫЕ характеристики (botCanFill — можно заполнить самому). Для недельного разбора и вопросов «почему товар плохо продаётся / низко в поиске».', input_schema: { type: 'object', properties: { offer_id: { type: 'string' } }, required: ['offer_id'] } },
   { name: 'card_update', description: 'ИЗМЕНИТЬ характеристики карточки Ozon (владелец разрешил делать это самому): только текстовые/числовые (botCanFill из card_audit), не бренд, название, тип, модель. attribute_id — из card_audit. 4191 — описание (аннотация): присылай ПОЛНЫЙ новый текст. Пиши только то, что точно верно для товара. Возвращает changeId для отката.', input_schema: { type: 'object', properties: { offer_id: { type: 'string' }, changes: { type: 'array', items: { type: 'object', properties: { attribute_id: { type: 'number' }, value: { type: 'string' } }, required: ['attribute_id', 'value'] } }, reason: { type: 'string', description: 'зачем: какие запросы/проблема' } }, required: ['offer_id', 'changes'] } },
   { name: 'card_revert', description: 'Откатить правку карточки, сделанную ботом: по changeId или последнюю по offer_id. Когда владелец пишет «верни как было».', input_schema: { type: 'object', properties: { change_id: { type: 'string' }, offer_id: { type: 'string' } } } },
   { name: 'card_changes', description: 'Список последних правок карточек, сделанных ботом (что, когда, откатано ли).', input_schema: { type: 'object', properties: { limit: { type: 'number' } } } },
   { name: 'price_check', description: 'ТОЛЬКО ПРОСМОТР цен: текущая цена, зачёркнутая, минимальная цена владельца (ниже не опускаемся), индекс цены Ozon (выгодный/умеренный/невыгодный), минимальные цены конкурентов на Ozon и вне Ozon, себестоимость и оценка прибыли/маржи FBS и FBO, акции. Цены бот НЕ меняет — только советует.', input_schema: { type: 'object', properties: { offer_ids: { type: 'array', items: { type: 'string' } } }, required: ['offer_ids'] } },
 ] as const;
 
-export async function runTool(name: string, input: any, ctx: { chatId?: string } = {}): Promise<unknown> {
+export type InlineButton = { text: string; callback_data: string };
+export type OzonBotCtx = { chatId?: string; store?: OzonStoreKey; buttons?: InlineButton[][] };
+
+/** Что бот умеет по магазину друга: только через его Ozon API (своей базы продаж и себестоимости у нас нет). */
+const FRIEND_TOOLS = new Set(['find_product', 'card_audit', 'card_update', 'card_revert', 'card_changes', 'price_check', 'fbs_to_ship', 'returns', 'fbo_stock']);
+const cb = (prefix: string, id: string) => (Buffer.byteLength(prefix + id) <= 64 ? prefix + id : null);
+
+export async function runTool(name: string, input: any, ctx: OzonBotCtx = {}): Promise<unknown> {
+  const store: OzonStoreKey = ctx.store === 'friend' ? 'friend' : 'own';
+  if (store === 'friend' && !FRIEND_TOOLS.has(name)) {
+    return { error: `По магазину «${storeLabel(store)}» этого нет: продажи, юнит-экономика, закупка и фото сборки — только по своему магазину (кнопка «🏪 Магазин» → «Мой Озон»). Прибыль друга смотрите в его админке.` };
+  }
   switch (name) {
+    case 'find_product': {
+      const r: any = await findProduct(String(input?.query ?? ''), store);
+      if (ctx.buttons && Array.isArray(r.matches) && r.matches.length > 1) {
+        for (const m of r.matches) {
+          const data = cb('pk:', m.offerId);
+          if (data) ctx.buttons.push([{ text: `${String(m.name || m.offerId).slice(0, 42)} · ${m.offerId}`.slice(0, 64), callback_data: data }]);
+        }
+        r.buttonsShown = true;
+      }
+      return r;
+    }
     case 'show_photos': {
       const kind = input?.kind === 'sold' ? 'sold' : input?.kind === 'ship' ? 'ship' : input?.kind === 'today' ? 'today' : 'collect';
       const { title, cards } = await photoCards(kind, input?.date);
@@ -383,22 +406,33 @@ export async function runTool(name: string, input: any, ctx: { chatId?: string }
     }
     case 'day_sales': return daySales(input?.date);
     case 'period_report': return periodReport(String(input?.from ?? ''), String(input?.to ?? ''));
-    case 'fbs_to_ship': return fbsToShip();
+    case 'fbs_to_ship': return fbsToShip(clientFor(store));
     case 'purchase_needs': return purchaseNeeds();
-    case 'returns': return returnsList(Math.min(Math.max(Number(input?.days) || 7, 1), 60));
-    case 'fbo_stock': return fboStock();
-    case 'card_audit': return cardAudit(String(input?.offer_id ?? ''));
-    case 'card_update': return cardUpdate(String(input?.offer_id ?? ''), Array.isArray(input?.changes) ? input.changes : [], input?.reason);
+    case 'returns': return returnsList(Math.min(Math.max(Number(input?.days) || 7, 1), 60), clientFor(store));
+    case 'fbo_stock': return fboStock(clientFor(store));
+    case 'card_audit': return cardAudit(String(input?.offer_id ?? ''), store);
+    case 'card_update': {
+      const r: any = await cardUpdate(String(input?.offer_id ?? ''), Array.isArray(input?.changes) ? input.changes : [], input?.reason, store);
+      if (r?.needsApproval && ctx.buttons) {
+        ctx.buttons.push([{ text: '✅ Заполнить', callback_data: `ok:${r.changeId}` }, { text: '✖ Не надо', callback_data: `no:${r.changeId}` }]);
+      }
+      return r;
+    }
     case 'card_revert': return cardRevert(input?.change_id ? String(input.change_id) : undefined, input?.offer_id ? String(input.offer_id) : undefined);
-    case 'card_changes': return cardChanges(Number(input?.limit) || 10);
-    case 'price_check': return priceCheck(Array.isArray(input?.offer_ids) ? input.offer_ids.map(String) : []);
+    case 'card_changes': return cardChanges(Number(input?.limit) || 10, store);
+    case 'price_check': return priceCheck(Array.isArray(input?.offer_ids) ? input.offer_ids.map(String) : [], store);
     default: return { error: `нет инструмента ${name}` };
   }
 }
 
-function systemPrompt() {
+function systemPrompt(store: OzonStoreKey = 'own') {
   const now = almatyNow();
   return [
+    `ВЫБРАННЫЙ МАГАЗИН: «${storeLabel(store)}». Все инструменты работают с ним.`,
+    store === 'friend'
+      ? 'Это магазин ДРУГА (владелец его ведёт). Можно: найти товар, разбор карточки, цены и индекс цены (себестоимости нет — прибыль и маржу НЕ считай), отгрузки FBS, возвраты, остатки FBO. Карточки друга правь через card_update — он НЕ применяет сразу, а прикрепляет кнопку «✅ Заполнить»: напиши «было → станет» и попроси нажать. Продаж, юнит-экономики, закупки и фото сборки по нему нет.'
+      : '',
+    'ТОВАР: если владелец назвал товар не артикулом продавца (название, длинное число-SKU, ссылка) — сначала find_product, потом card_audit/price_check по найденному offerId. Нашлось несколько — кнопки уже под ответом, попроси выбрать.',
     'Ты — Озон-менеджер интернет-магазина ИП Тушкеев (Алматы, Казахстан). Пишешь владельцу в Telegram.',
     `Сейчас ${now.format('YYYY-MM-DD HH:mm')} по Алматы, валюта — тенге (₸).`,
     'Магазин продаёт на Ozon по FBS (свой склад: сами собираем и отгружаем) и FBO (склад Ozon).',
@@ -408,7 +442,7 @@ function systemPrompt() {
     'Отвечай по-русски, коротко и по делу, как опытный менеджер: сначала главное (цифры, срочное), потом детали и совет, что сделать.',
     'Формат — Telegram HTML: только <b>, <i>, переносы строк и «•» для списков. Никакого Markdown (**, #, таблиц).',
     'ЦЕНЫ: ты их только смотришь (price_check) и советуешь. Менять цену, зачёркнутую или минимальную цену ты не можешь и не предлагаешь «я поменяю» — это делает владелец сам. Ниже минимальной цены владельца не советуй никогда.',
-    'КАРТОЧКИ: владелец разрешил тебе самому исправлять характеристики и описание (card_update) там, где это поднимет товар в поиске. Меняй только то, в чём уверен; после правки всегда напиши, что было → что стало и changeId для отката.',
+    store === 'friend' ? '' : 'КАРТОЧКИ: владелец разрешил тебе самому исправлять характеристики и описание (card_update) там, где это поднимет товар в поиске. Меняй только то, в чём уверен; после правки всегда напиши, что было → что стало и changeId для отката.',
     '',
     'АНАЛИЗ КОНКУРЕНТОВ. Если владелец прислал товар (название, фото, себестоимость) и просит оценить — работай как топовый продажник Ozon:',
     '1) Определи товар (по фото и тексту): что это, ключевые характеристики, как его ищут покупатели.',
@@ -416,7 +450,7 @@ function systemPrompt() {
     '3) Посчитай нашу юнит-экономику на 1 шт: цена продажи (ориентир — медиана/нижняя треть конкурентов), себестоимость, комиссия Ozon (оценка по категории), логистика, налог 4% от цены, прибыль и маржа. Где цифра — оценка, так и пиши «≈».',
     '4) Вывод: можем ли конкурировать, по какой цене входить, FBO или FBS и почему (FBO — быстрее доставка и выше в выдаче, но платное хранение и поставка на склад Ozon; FBS — гибче, меньше денег в товаре), на какой склад Ozon везти (ближе к Алматы/Астане), сколько штук на старт, что сделать с карточкой (фото, название, отзывы).',
     'Честно указывай, что данные о конкурентах — с публичных страниц Ozon и могут быть неполными. Если web_search недоступен — скажи, что конкурентов посмотреть не могу, и дай расчёт по введённым данным.',
-  ].join('\n');
+  ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
 }
 
 type Block = { type: string; [k: string]: any };
@@ -431,7 +465,7 @@ const WEB_SEARCH_TOOL = { type: 'web_search_20250305', name: 'web_search', max_u
 export type OzonBotImage = { mediaType: string; base64: string };
 
 /** Ответ на вопрос владельца: Claude сам вызывает инструменты (до 8 шагов) и пишет ответ. Фото товара — для анализа конкурентов. */
-export async function askOzonManager(history: Msg[], question: string, image?: OzonBotImage, ctx: { chatId?: string } = {}): Promise<string> {
+export async function askOzonManager(history: Msg[], question: string, image?: OzonBotImage, ctx: OzonBotCtx = {}): Promise<string> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) return 'Мозг бота не подключён: нет ANTHROPIC_API_KEY в Vercel.';
   // Модели по очереди: если аккаунту Anthropic какая-то недоступна (not_found) — берём следующую.
@@ -444,7 +478,7 @@ export async function askOzonManager(history: Msg[], question: string, image?: O
     : question;
   const messages: Msg[] = [...history, { role: 'user', content: userContent }];
   // Один system на весь разговор: в нём время, и если оно сменится между шагами, Claude отвергает свои thinking-блоки.
-  const system = systemPrompt();
+  const system = systemPrompt(ctx.store === 'friend' ? 'friend' : 'own');
   for (let step = 0; step < 14; step++) {
     const r = await fetchImpl('https://api.anthropic.com/v1/messages', {
       method: 'POST',
