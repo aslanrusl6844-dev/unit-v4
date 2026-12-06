@@ -8,6 +8,7 @@ import {
   askOzonManager, daySales, eveningReport, fbsToShip, fboStock, morningReport, photoCards, purchaseNeeds, returnsList,
   setOzonBotPhotoSender, setOzonBotPickHandlers, photosByOffer, type PhotoCard,
 } from '../services/ozonManager.service';
+import { reportFileToText, weeklyReviewPrompt } from '../services/ozonAnalyst.service';
 
 /**
  * Озон-менеджер — ОТДЕЛЬНЫЙ Telegram-бот (свой токен OZON_BOT_TOKEN), только для владельца
@@ -87,6 +88,16 @@ async function downloadPhoto(fileId: string): Promise<{ mediaType: string; base6
   if (buf.length > 4_500_000) throw new Error('фото слишком большое');
   const ext = String(f.file_path).split('.').pop()?.toLowerCase();
   return { mediaType: ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg', base64: buf.toString('base64') };
+}
+
+/** Файл отчёта из Telegram (Excel/CSV из Ozon), до 15 МБ. */
+async function downloadDocument(fileId: string): Promise<Buffer> {
+  const f = await tg('getFile', { file_id: fileId });
+  const r = await tgFetch(`https://api.telegram.org/file/bot${token()}/${f.file_path}`);
+  if (!r.ok) throw new Error(`файл ${r.status}`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.length > 15_000_000) throw new Error('файл больше 15 МБ');
+  return buf;
 }
 
 const escH = (v: string) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -287,6 +298,8 @@ const HELP = [
   '',
   '🔎 <b>Анализ товара и конкурентов</b>: пришлите фото товара и подпись — название и себестоимость (например «Блендер Kitfort KT-1365, закупка 9500»). Найду ~10 конкурентов на Ozon, посчитаю маржу и скажу, FBO или FBS.',
   '',
+  '📊 <b>Недельный разбор</b>: раз в неделю перешлите сюда Excel «Поисковые запросы» из Ozon (Аналитика → Поисковые запросы → Скачать). Разберу каждый товар, сам дополню характеристики и описание карточек, скажу индекс цены и маржу (цены не меняю). «Верни как было» — откачу правку.',
+  '',
   'Быстрые команды:',
   '/report — утренний отчёт (отгрузки, закупка, возвраты, склады)',
   '/today — продажи и прибыль за сегодня',
@@ -343,7 +356,8 @@ export async function handleOzonBotUpdate(update: any): Promise<void> {
   const chatId = msg?.chat?.id != null ? String(msg.chat.id) : '';
   const text: string = String(msg?.text ?? msg?.caption ?? '').trim();
   const photo: any[] | undefined = Array.isArray(msg?.photo) ? msg.photo : undefined;
-  if (!chatId || (!text && !photo?.length)) return;
+  const doc = msg?.document && /\.(xlsx|csv|xls)$/i.test(String(msg.document.file_name ?? '')) ? msg.document : undefined;
+  if (!chatId || (!text && !photo?.length && !doc)) return;
   if (!ownerId()) {
     await sendOzonBot(chatId, `Бот ещё не привязан.\nChat id ${msg?.chat?.type === 'private' ? 'этого чата' : 'этой группы'}: <b>${chatId}</b>\nДобавьте его в Vercel как OZON_BOT_OWNER_ID и сделайте Redeploy.`);
     return;
@@ -362,6 +376,18 @@ export async function handleOzonBotUpdate(update: any): Promise<void> {
   }
   await tg('sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => undefined);
   try {
+    // Отчёт Ozon (Excel/CSV) — недельный разбор: запросы, карточки, цены (только смотреть), правки карточек.
+    if (doc) {
+      const fileName = String(doc.file_name);
+      if (/\.xls$/i.test(fileName)) { await sendOzonBot(chatId, 'Это старый формат .xls — откройте файл и сохраните как <b>.xlsx</b>, потом пришлите снова.'); return; }
+      await sendOzonBot(chatId, `📊 Получил «${escH(fileName)}». Делаю разбор: запросы, карточки, цены и маржа — это займёт 1–3 минуты…`);
+      const { text: table, rows } = await reportFileToText(await downloadDocument(doc.file_id), fileName);
+      if (!rows) { await sendOzonBot(chatId, 'В файле не нашёл данных. Пришлите отчёт Ozon в формате .xlsx или .csv.'); return; }
+      const answer = await askOzonManager([], weeklyReviewPrompt(fileName, table, text || undefined), undefined, { chatId });
+      await prisma.ozonBotMessage.createMany({ data: [{ chatId, role: 'user', content: `[отчёт ${fileName}, строк ${rows}] ${text}`.slice(0, 4000) }, { chatId, role: 'assistant', content: answer.slice(0, 4000) }] });
+      await sendOzonBot(chatId, answer);
+      return;
+    }
     if (cmd === '/collect' || cmd === '/sold' || cmd === '/ship_photo' || cmd === '/today_ship') {
       const kind = cmd === '/sold' ? 'sold' : cmd === '/ship_photo' ? 'ship' : cmd === '/today_ship' ? 'today' : 'collect';
       const { title, cards } = await photoCards(kind);

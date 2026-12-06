@@ -600,6 +600,67 @@ export class OzonClient {
     }
   }
 
+  // ------------------------------------------------ карточки и цены для Озон-менеджера (разбор товаров)
+
+  /** SKU Ozon по артикулам (/v3/product/info/list): нужен для рейтинга контента. */
+  async fetchSkusByOffer(offerIds: string[]): Promise<Map<string, string>> {
+    const http = await this.getHttp();
+    const out = new Map<string, string>();
+    for (let i = 0; i < offerIds.length; i += 100) {
+      const r = await http.post('/v3/product/info/list', { offer_id: offerIds.slice(i, i + 100) });
+      for (const it of r.data?.items ?? []) {
+        const sku = (it.sources ?? []).map((x: any) => x?.sku).find(Boolean) ?? it.sku;
+        if (it.offer_id && sku) out.set(String(it.offer_id), String(sku));
+      }
+    }
+    return out;
+  }
+
+  /** Рейтинг контента карточек (/v1/product/rating-by-sku): что выполнено, что улучшить. */
+  async fetchContentRating(skus: string[]): Promise<any[]> {
+    if (!skus.length) return [];
+    const http = await this.getHttp();
+    const r = await http.post('/v1/product/rating-by-sku', { skus: skus.slice(0, 1000) });
+    return r.data?.products ?? [];
+  }
+
+  /** Характеристики товаров (/v4/product/info/attributes) по артикулам. */
+  async fetchProductAttributes(offerIds: string[]): Promise<any[]> {
+    if (!offerIds.length) return [];
+    const http = await this.getHttp();
+    const r = await http.post('/v4/product/info/attributes', { filter: { offer_id: offerIds.slice(0, 100), visibility: 'ALL' }, limit: 100 });
+    return r.data?.result ?? [];
+  }
+
+  /** Описание товара (/v1/product/info/description). */
+  async fetchProductDescription(offerId: string): Promise<string> {
+    const http = await this.getHttp();
+    const r = await http.post('/v1/product/info/description', { offer_id: offerId });
+    return String(r.data?.result?.description ?? '');
+  }
+
+  /** Список характеристик категории (/v1/description-category/attribute): обязательные, словарные и т.д. */
+  async fetchCategoryAttributes(categoryId: number, typeId: number): Promise<any[]> {
+    const http = await this.getHttp();
+    const r = await http.post('/v1/description-category/attribute', { description_category_id: categoryId, type_id: typeId, language: 'DEFAULT' });
+    return r.data?.result ?? [];
+  }
+
+  /** Изменить характеристики (/v1/product/attributes/update). Ozon проверит карточку модерацией. Возвращает task_id. */
+  async updateProductAttributes(items: Array<{ offer_id: string; attributes: Array<{ id: number; complex_id: number; values: Array<{ value: string }> }> }>): Promise<string | null> {
+    const http = await this.getHttp();
+    const r = await http.post('/v1/product/attributes/update', { items });
+    return r.data?.task_id != null ? String(r.data.task_id) : null;
+  }
+
+  /** Цены, комиссии и индексы цен (/v5/product/info/prices) — ТОЛЬКО ЧТЕНИЕ, для разбора. */
+  async fetchPriceInfo(offerIds: string[]): Promise<any[]> {
+    if (!offerIds.length) return [];
+    const http = await this.getHttp();
+    const r = await http.post('/v5/product/info/prices', { filter: { offer_id: offerIds.slice(0, 1000), visibility: 'ALL' }, limit: 1000 });
+    return r.data?.items ?? [];
+  }
+
   async fetchOrders(params: { dateFrom: Date; dateTo: Date }): Promise<NormalizedOrder[]> {
     const http = await this.getHttp();
     const postings = await this.fetchAllFbsPostings(http, params.dateFrom, params.dateTo);

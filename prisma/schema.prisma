@@ -1450,3 +1450,17 @@ model ServiceKey {
   value     String
   updatedAt DateTime @updatedAt
 }
+
+/// Правки карточек Ozon, которые сделал Озон-менеджер: что было и что стало — чтобы откатить.
+model OzonCardChange {
+  id         String    @id @default(cuid())
+  offerId    String
+  /// JSON: [{ id, name, before: string[], after: string[] }]
+  changes    String
+  reason     String?
+  taskId     String?
+  createdAt  DateTime  @default(now())
+  revertedAt DateTime?
+
+  @@index([offerId, createdAt])
+}
