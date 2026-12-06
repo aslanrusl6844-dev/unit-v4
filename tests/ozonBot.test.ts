@@ -372,3 +372,13 @@ describe('Озон-аналитик: карточки и цены', () => {
     assert.ok(!names.some((n: string) => /price_update|set_price|update_price/.test(n)));
   });
 });
+
+describe('Озон-бот: длинное число — не номера сборки', () => {
+  test('артикул/SKU из 4+ цифр не вычёркивает позиции', () => {
+    assert.equal(bot.looksLikePickNumbers('6492495812'), false);
+    assert.equal(bot.looksLikePickNumbers('есть 1834467291'), false);
+    assert.equal(bot.looksLikePickNumbers('2 5 7'), true);
+    assert.equal(bot.looksLikePickNumbers('3-6'), true);
+    assert.equal(bot.looksLikePickNumbers('есть 12 и 105'), true);
+  });
+});
