@@ -21,6 +21,7 @@ import { buildDelivery } from '../services/deliveryProgress';
 import { searchStreets } from '../services/streets.service';
 import { sendBroadcast } from '../services/pushBroadcast.service';
 import { businessRolesOf, deleteCustomerAccount } from '../services/accountDeletion.service';
+import { checkWaLogin, startWaLogin, waLoginEnabled, waLoginNumber } from '../services/whatsappLogin.service';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { deliveryFeeFor, deliveryFeeOfOrder } from '../config/shopDelivery';
 import { fiscalizeOrder, ofdReceiptUrl, rekassaAuto } from '../services/rekassa.service';
@@ -1968,6 +1969,41 @@ shopRouter.post('/auth/request-code', async (req, res) => {
   } catch (err: any) {
     logger.error({ err }, '[LoginCode] POST /auth/request-code упал');
     res.status(500).json({ error: 'Не удалось отправить код', details: String(err?.message ?? err) });
+  }
+});
+
+// --- Вход через WhatsApp (покупатель сам отправляет код на наш номер — бесплатно) ------------------
+/** Включён ли вход через WhatsApp — приложение показывает кнопку только при enabled. */
+shopRouter.get('/auth/wa/config', (_req, res) => {
+  res.json({ enabled: waLoginEnabled(), number: waLoginEnabled() ? waLoginNumber() : null });
+});
+
+shopRouter.post('/auth/wa/start', async (req, res) => {
+  const parsed = loginCodeRequestSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Неверные данные' });
+  const phone = normalizePhone(parsed.data.phone);
+  if (!phone) return res.status(400).json({ error: 'Некорректный номер телефона', reason: 'invalid_phone' });
+  try {
+    const r = await startWaLogin(phone);
+    if (r === null) return res.status(503).json({ error: 'Вход через WhatsApp пока недоступен', reason: 'disabled' });
+    if (r === 'too_many') return res.status(429).json({ error: 'Слишком много попыток. Подождите 10 минут', reason: 'too_many' });
+    res.json({ ok: true, requestId: r.requestId, code: r.code, text: r.text, number: r.number, link: r.link, expiresIn: r.expiresIn });
+  } catch (err: any) {
+    logger.error({ err }, '[WaLogin] POST /auth/wa/start упал');
+    res.status(500).json({ error: 'Не удалось начать вход через WhatsApp' });
+  }
+});
+
+/** Опрос: подтвердил ли покупатель вход сообщением в WhatsApp. {ok:true, phone} — вход разрешён (как verify-code). */
+shopRouter.post('/auth/wa/check', async (req, res) => {
+  const requestId = typeof req.body?.requestId === 'string' ? req.body.requestId : '';
+  try {
+    const r = await checkWaLogin(requestId);
+    if (r.status === 'confirmed') return res.json({ ok: true, status: 'confirmed', phone: r.phone });
+    res.json({ ok: false, status: r.status });
+  } catch (err: any) {
+    logger.error({ err }, '[WaLogin] POST /auth/wa/check упал');
+    res.status(500).json({ error: 'Не удалось проверить вход' });
   }
 });
 

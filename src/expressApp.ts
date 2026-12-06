@@ -26,6 +26,7 @@ import { creatorAdminRouter, creatorRouter } from './routes/creator.routes';
 import { liveAdminRouter, liveRouter } from './routes/live.routes';
 import { telegramAgentRouter } from './routes/telegramAgent.routes';
 import { ozonBotRouter } from './routes/ozonBot.routes';
+import { whatsappRouter } from './routes/whatsapp.routes';
 import { shopRouter } from './routes/shop.routes';
 import { shopAdminRouter } from './routes/shopAdmin.routes';
 import { shopMediaRouter } from './routes/shopMedia.routes';
@@ -64,7 +65,8 @@ app.use(adminAuthMiddleware());
 // запроса примерно на 4.5 МБ независимо от наших настроек — 4мб здесь
 // нужен, чтобы НАША ошибка (понятная, в JSON) сработала раньше, чем
 // голый обрыв от инфраструктуры Vercel.
-app.use(express.json({ limit: '4mb' }));
+// Вебхуку WhatsApp нужно сырое тело — по нему проверяется подпись Meta (X-Hub-Signature-256).
+app.use(express.json({ limit: '4mb', verify: (req: any, _res, buf) => { if (String(req.url ?? '').startsWith('/api/whatsapp/')) req.rawBody = Buffer.from(buf); } }));
 // Некорректный JSON в запросах к витринам — 400 с понятным текстом (общий обработчик
 // ниже отвечает на такое 500; его поведение для остальных маршрутов не меняется).
 app.use(['/api/shop-admin/showcases', '/api/shop/showcases'], (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -209,6 +211,7 @@ app.use('/api/push-admin', pushAdminRouter);
 // Telegram-бот для заведения товаров (вебхук публичный по секрету, /setup — админский).
 app.use('/api/telegram-agent', telegramAgentRouter);
 app.use('/api/ozon-bot', ozonBotRouter);
+app.use('/api/whatsapp', whatsappRouter);
 // Оптовики раздела «Товары» — полки по оптовикам, перенос товара, накладные (PDF/ZIP).
 app.use('/api/wholesalers', wholesalersRouter);
 

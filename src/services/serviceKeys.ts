@@ -11,6 +11,9 @@ export const SERVICE_KEYS = [
   { name: 'GEMINI_API_KEY', label: 'Gemini — голосовые сообщения, картинки', hint: 'aistudio.google.com → Get API key' },
   { name: 'OPENAI_API_KEY', label: 'OpenAI — запасной для голоса и картинок', hint: 'platform.openai.com → API keys, начинается на sk-' },
   { name: 'SMS_API_KEY', label: 'SMS (SMSC) — коды входа', hint: 'логин:пароль от smsc.kz' },
+  { name: 'WHATSAPP_LOGIN_NUMBER', label: 'WhatsApp — номер для входа покупателей', hint: 'номер, добавленный в Meta, цифрами: 77001234567' },
+  { name: 'WHATSAPP_APP_SECRET', label: 'WhatsApp — секрет приложения Meta (My Market Login)', hint: 'developers.facebook.com → My Market Login → Настройки → Основное → Секрет приложения' },
+  { name: 'WHATSAPP_TOKEN', label: 'WhatsApp — постоянный токен (ответ «Вы вошли»)', hint: 'business.facebook.com → Настройки → Системные пользователи → Создать токен' },
   { name: 'FRIEND_OZON_KEY', label: 'Ozon друга — Озон-бот (кнопка «🏪 Магазин»)', hint: 'Client-Id:Api-Key из кабинета Ozon Seller друга, через двоеточие', test: true },
 ] as const;
 export type ServiceKeyName = (typeof SERVICE_KEYS)[number]['name'];
