@@ -165,6 +165,8 @@ export function parsePickNumbers(text: string): number[] {
 /** Сообщение — это номера собранного? Только цифры/диапазоны, можно со словами «есть / собрал / готово / убери». */
 export function looksLikePickNumbers(text: string): boolean {
   const t = text.toLowerCase().replace(/^(есть|собрал[аи]?|собрано|готово|убери|убрать|вычеркни|ок|ok|done)[\s:,-]*/u, '').trim();
+  // Число из 4+ цифр — это артикул/SKU/номер заказа, а не номер в списке сборки.
+  if (/\d{4,}/.test(t)) return false;
   return /\d/.test(t) && /^[\d\s,.;+–—-]*(и[\s\d,.;+–—-]*)*$/u.test(t);
 }
 
