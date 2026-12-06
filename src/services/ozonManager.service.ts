@@ -2,6 +2,7 @@ import dayjs from 'dayjs';
 import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
 import { ozonClient } from '../integrations/ozon.client';
+import { cardAudit, cardChanges, cardRevert, cardUpdate, priceCheck } from './ozonAnalyst.service';
 import { getByProduct, getSummary, NON_SALE_STATUSES } from './analytics.service';
 import { syncOzonOrders } from './sync.service';
 import { getTaxRatePct } from '../handlers/taxSettings';
@@ -358,6 +359,11 @@ export const OZON_TOOLS = [
   { name: 'fbo_stock', description: 'Остатки на складах Ozon (FBO) и на сколько дней хватит; что заканчивается.', input_schema: { type: 'object', properties: {} } },
   { name: 'show_photos', description: 'Отправить в чат товары ФОТОГРАФИЯМИ с количеством (одно фото на товар, одинаковые сложены): kind=today — всё, что сдать СЕГОДНЯ и просроченное (собранное и нет), с номерами заказов и количеством (просят «что отгрузить сегодня»); kind=ship — заказы FBS «Готовы к отгрузке» (накладные сделаны; новые несобранные не входят), у каждого фото номера заказов и количество (просят «что отгрузить», «фото и номер заказа», «отгрузка»); kind=collect — что собрать у оптовиков под несобранные заказы; kind=sold — что продалось за день. Используй, когда просят «покажи с фото», «вытащи сюда», «что собрать у оптовиков», «какие товары продались». После вызова фото уже в чате — напиши только короткий итог.', input_schema: { type: 'object', properties: { kind: { type: 'string', enum: ['today', 'ship', 'collect', 'sold'] }, date: { type: 'string', description: 'YYYY-MM-DD для sold, пусто — сегодня' } }, required: ['kind'] } },
   { name: 'pick_list', description: 'Список сборки с номерами (после show_photos ship/collect): action=done — отметить собранными номера (владелец пишет «собрал 2 и 5», «убери 3»); action=undo — вернуть номера в список; action=left — что осталось собрать (текстом); action=left_photos — прислать ФОТО ещё не собранных (с теми же номерами), когда просят «фото того, что не собрал». Ответ — готовый текст, перешли его как есть.', input_schema: { type: 'object', properties: { action: { type: 'string', enum: ['done', 'undo', 'left', 'left_photos'] }, numbers: { type: 'array', items: { type: 'number' } } }, required: ['action'] } },
+  { name: 'card_audit', description: 'Разбор карточки товара Ozon по артикулу (offer_id): рейтинг контента Ozon и что не выполнено, число фото, описание, заполненные и ПУСТЫЕ характеристики (botCanFill — можно заполнить самому). Для недельного разбора и вопросов «почему товар плохо продаётся / низко в поиске».', input_schema: { type: 'object', properties: { offer_id: { type: 'string' } }, required: ['offer_id'] } },
+  { name: 'card_update', description: 'ИЗМЕНИТЬ характеристики карточки Ozon (владелец разрешил делать это самому): только текстовые/числовые (botCanFill из card_audit), не бренд, название, тип, модель. attribute_id — из card_audit. 4191 — описание (аннотация): присылай ПОЛНЫЙ новый текст. Пиши только то, что точно верно для товара. Возвращает changeId для отката.', input_schema: { type: 'object', properties: { offer_id: { type: 'string' }, changes: { type: 'array', items: { type: 'object', properties: { attribute_id: { type: 'number' }, value: { type: 'string' } }, required: ['attribute_id', 'value'] } }, reason: { type: 'string', description: 'зачем: какие запросы/проблема' } }, required: ['offer_id', 'changes'] } },
+  { name: 'card_revert', description: 'Откатить правку карточки, сделанную ботом: по changeId или последнюю по offer_id. Когда владелец пишет «верни как было».', input_schema: { type: 'object', properties: { change_id: { type: 'string' }, offer_id: { type: 'string' } } } },
+  { name: 'card_changes', description: 'Список последних правок карточек, сделанных ботом (что, когда, откатано ли).', input_schema: { type: 'object', properties: { limit: { type: 'number' } } } },
+  { name: 'price_check', description: 'ТОЛЬКО ПРОСМОТР цен: текущая цена, зачёркнутая, минимальная цена владельца (ниже не опускаемся), индекс цены Ozon (выгодный/умеренный/невыгодный), минимальные цены конкурентов на Ozon и вне Ozon, себестоимость и оценка прибыли/маржи FBS и FBO, акции. Цены бот НЕ меняет — только советует.', input_schema: { type: 'object', properties: { offer_ids: { type: 'array', items: { type: 'string' } } }, required: ['offer_ids'] } },
 ] as const;
 
 export async function runTool(name: string, input: any, ctx: { chatId?: string } = {}): Promise<unknown> {
@@ -381,6 +387,11 @@ export async function runTool(name: string, input: any, ctx: { chatId?: string }
     case 'purchase_needs': return purchaseNeeds();
     case 'returns': return returnsList(Math.min(Math.max(Number(input?.days) || 7, 1), 60));
     case 'fbo_stock': return fboStock();
+    case 'card_audit': return cardAudit(String(input?.offer_id ?? ''));
+    case 'card_update': return cardUpdate(String(input?.offer_id ?? ''), Array.isArray(input?.changes) ? input.changes : [], input?.reason);
+    case 'card_revert': return cardRevert(input?.change_id ? String(input.change_id) : undefined, input?.offer_id ? String(input.offer_id) : undefined);
+    case 'card_changes': return cardChanges(Number(input?.limit) || 10);
+    case 'price_check': return priceCheck(Array.isArray(input?.offer_ids) ? input.offer_ids.map(String) : []);
     default: return { error: `нет инструмента ${name}` };
   }
 }
@@ -396,6 +407,8 @@ function systemPrompt() {
     'Всегда бери цифры только из инструментов, ничего не выдумывай. Если данных нет или в них пометка (нет закупочной цены, комиссия ещё не начислена) — прямо скажи.',
     'Отвечай по-русски, коротко и по делу, как опытный менеджер: сначала главное (цифры, срочное), потом детали и совет, что сделать.',
     'Формат — Telegram HTML: только <b>, <i>, переносы строк и «•» для списков. Никакого Markdown (**, #, таблиц).',
+    'ЦЕНЫ: ты их только смотришь (price_check) и советуешь. Менять цену, зачёркнутую или минимальную цену ты не можешь и не предлагаешь «я поменяю» — это делает владелец сам. Ниже минимальной цены владельца не советуй никогда.',
+    'КАРТОЧКИ: владелец разрешил тебе самому исправлять характеристики и описание (card_update) там, где это поднимет товар в поиске. Меняй только то, в чём уверен; после правки всегда напиши, что было → что стало и changeId для отката.',
     '',
     'АНАЛИЗ КОНКУРЕНТОВ. Если владелец прислал товар (название, фото, себестоимость) и просит оценить — работай как топовый продажник Ozon:',
     '1) Определи товар (по фото и тексту): что это, ключевые характеристики, как его ищут покупатели.',
@@ -432,11 +445,11 @@ export async function askOzonManager(history: Msg[], question: string, image?: O
   const messages: Msg[] = [...history, { role: 'user', content: userContent }];
   // Один system на весь разговор: в нём время, и если оно сменится между шагами, Claude отвергает свои thinking-блоки.
   const system = systemPrompt();
-  for (let step = 0; step < 8; step++) {
+  for (let step = 0; step < 14; step++) {
     const r = await fetchImpl('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model, max_tokens: 2500, system, tools: webSearch ? [...OZON_TOOLS, WEB_SEARCH_TOOL] : OZON_TOOLS, messages }),
+      body: JSON.stringify({ model, max_tokens: 4000, system, tools: webSearch ? [...OZON_TOOLS, WEB_SEARCH_TOOL] : OZON_TOOLS, messages }),
     });
     const body: any = await r.json().catch(() => ({}));
     if (!r.ok) {

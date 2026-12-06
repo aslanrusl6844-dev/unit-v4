@@ -289,3 +289,86 @@ describe('Озон-менеджер', () => {
     assert.deepEqual(sent[0].kb.keyboard[0].map((b: any) => b.text), ['📦 Отгрузка сегодня', '⏳ Что осталось']);
   });
 });
+
+describe('Озон-аналитик: карточки и цены', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const an = require('../src/services/ozonAnalyst.service');
+  const changes: Row[] = [];
+  let updates: any[] = [];
+  beforeEach(() => {
+    changes.length = 0; updates = [];
+    stub.ozonCardChange = {
+      create: async (a: Row) => { const r = { id: 'c' + (changes.length + 1), ...a.data, revertedAt: null, createdAt: new Date() }; changes.push(r); return r; },
+      findUnique: async (a: Row) => changes.find((c) => c.id === a.where.id) ?? null,
+      findFirst: async () => changes[changes.length - 1] ?? null,
+      update: async (a: Row) => { const r = changes.find((c) => c.id === a.where.id)!; Object.assign(r, a.data); return r; },
+      findMany: async () => changes,
+    };
+    ozonClient.fetchProductAttributes = async () => [{ name: 'Чайник', description_category_id: 1, type_id: 2, images: ['a'], attributes: [
+      { id: 85, values: [{ value: 'Kitfort' }] }, { id: 4191, values: [{ value: 'Старое описание' }] }, { id: 8050, values: [{ dictionary_value_id: 5, value: 'Белый' }] },
+    ] }];
+    ozonClient.fetchCategoryAttributes = async () => [
+      { id: 85, name: 'Бренд', dictionary_id: 28732849, is_required: true },
+      { id: 4191, name: 'Аннотация', dictionary_id: 0 },
+      { id: 8050, name: 'Цвет', dictionary_id: 999 },
+      { id: 9999, name: 'Объём, л', dictionary_id: 0, is_required: true },
+    ];
+    ozonClient.fetchProductDescription = async () => 'Старое описание';
+    ozonClient.fetchSkusByOffer = async () => new Map([['A', '111']]);
+    ozonClient.fetchContentRating = async () => [{ rating: 70, groups: [{ name: 'Атрибуты', rating: 50, conditions: [{ description: 'Заполнены все обязательные', fulfilled: false }], improve_attributes: [{ name: 'Объём, л' }] }] }];
+    ozonClient.updateProductAttributes = async (items: any[]) => { updates.push(items); return 'T1'; };
+  });
+
+  test('card_audit: пустые характеристики, botCanFill только у текстовых', async () => {
+    const r = await an.cardAudit('A');
+    assert.equal(r.contentRating.total, 70);
+    const vol = r.empty.find((e: Row) => e.id === 9999);
+    assert.equal(vol.botCanFill, true);
+    assert.equal(vol.required, true);
+    assert.ok(r.filled.some((f: Row) => f.name === 'Бренд'));
+  });
+
+  test('card_update: меняет текст, не трогает бренд и словарные, пишет журнал; откат возвращает как было', async () => {
+    const r = await an.cardUpdate('A', [
+      { attribute_id: 4191, value: 'Новое описание: электрический чайник 1,7 л' },
+      { attribute_id: 9999, value: '1.7' },
+      { attribute_id: 85, value: 'Другой бренд' },
+      { attribute_id: 8050, value: 'Чёрный' },
+    ], 'запросы «чайник 1.7»');
+    assert.equal(r.applied.length, 2);
+    assert.deepEqual(r.refused.map((x: Row) => x.attribute_id).sort((a: number, b: number) => a - b), [85, 8050]);
+    assert.equal(updates.length, 1);
+    const sentIds = updates[0][0].attributes.map((a: Row) => a.id).sort((a: number, b: number) => a - b);
+    assert.deepEqual(sentIds, [4191, 9999]);
+    assert.equal(changes.length, 1);
+    const back = await an.cardRevert(r.changeId);
+    assert.deepEqual(back.reverted.sort(), ['Аннотация', 'Объём, л']);
+    const desc = updates[1][0].attributes.find((a: Row) => a.id === 4191);
+    assert.equal(desc.values[0].value, 'Старое описание');
+    assert.ok(changes[0].revertedAt);
+  });
+
+  test('price_check: только просмотр — индекс, минимальная цена владельца, маржа', async () => {
+    ozonClient.fetchPriceInfo = async () => [{ offer_id: 'A', acquiring: 0, price: { price: 10000, old_price: 12000, marketing_seller_price: 9000, min_price: 8000 }, commissions: { sales_percent_fbs: 10, fbs_direct_flow_trans_max_amount: 500, sales_percent_fbo: 8, fbo_direct_flow_trans_max_amount: 300 }, price_indexes: { color_index: 'RED', ozon_index_data: { min_price: 8500 } } }];
+    const [p] = await an.priceCheck(['A']);
+    assert.equal(p.minPriceByOwner, 8000);
+    assert.equal(p.priceIndex, 'невыгодный 🔴');
+    assert.equal(p.minCompetitorOnOzon, 8500);
+    // 9000 − 1050 − 900 − 500 − 360 = 6190
+    assert.equal(p.fbs.profit, 6190);
+    assert.equal(typeof an.priceCheck, 'function');
+    assert.equal(an.updatePrice, undefined, 'менять цену аналитик не умеет');
+  });
+
+  test('отчёт CSV превращается в таблицу для разбора', async () => {
+    const r = await an.reportFileToText(Buffer.from('﻿Запрос;Частота;Позиция\nчайник;8400;47\n'), 'запросы.csv');
+    assert.equal(r.rows, 2);
+    assert.ok(r.text.includes('чайник\t8400\t47'));
+  });
+
+  test('бот не получил инструмента смены цены', () => {
+    const names = om.OZON_TOOLS.map((t: Row) => t.name);
+    assert.ok(names.includes('card_update') && names.includes('price_check'));
+    assert.ok(!names.some((n: string) => /price_update|set_price|update_price/.test(n)));
+  });
+});
