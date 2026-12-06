@@ -11,7 +11,7 @@
  */
 import ExcelJS from 'exceljs';
 import { prisma } from '../db/prisma';
-import { ozonClient } from '../integrations/ozon.client';
+import { friendOzonClient, ozonClient, parseOzonKeyPair } from '../integrations/ozon.client';
 import { logger } from '../utils/logger';
 
 /** Эти характеристики бот не трогает никогда: от них зависит, тот ли это вообще товар. */
@@ -26,6 +26,12 @@ export const LOCKED_ATTRIBUTES = new Set<number>([
   9454, // Количество в упаковке / кратность
 ]);
 
+/** Какой магазин: own — наш, friend — «Озон друга» (ключ FRIEND_OZON_KEY в «Ключах сервисов»). */
+export type OzonStoreKey = 'own' | 'friend';
+export const friendStoreConfigured = () => !!parseOzonKeyPair(process.env.FRIEND_OZON_KEY);
+export const clientFor = (store: OzonStoreKey = 'own') => (store === 'friend' ? friendOzonClient : ozonClient);
+export const storeLabel = (store: OzonStoreKey = 'own') => (store === 'friend' ? (process.env.FRIEND_OZON_LABEL || 'Озон друга').slice(0, 40) : 'Мой Озон');
+
 type AttrValue = { dictionary_value_id?: number; value?: string };
 type ProductAttr = { id: number; complex_id?: number; values?: AttrValue[] };
 type CategoryAttr = { id: number; name: string; description?: string; type?: string; is_required?: boolean; is_collection?: boolean; dictionary_id?: number; group_name?: string; attribute_complex_id?: number };
@@ -33,16 +39,17 @@ type CategoryAttr = { id: number; name: string; description?: string; type?: str
 const valuesText = (a?: ProductAttr) => (a?.values ?? []).map((v) => String(v.value ?? '')).filter(Boolean);
 
 /** Разбор одной карточки: рейтинг контента Ozon, что не выполнено, какие характеристики пустые и что бот может заполнить. */
-export async function cardAudit(offerId: string) {
-  const [item] = await ozonClient.fetchProductAttributes([offerId]);
-  if (!item) return { error: `товар ${offerId} на Ozon не найден` };
+export async function cardAudit(offerId: string, store: OzonStoreKey = 'own') {
+  const c = clientFor(store);
+  const [item] = await c.fetchProductAttributes([offerId]).catch(() => [] as any[]);
+  if (!item) return { error: `артикул ${offerId} в магазине «${storeLabel(store)}» не найден — найди товар через find_product (по названию, SKU или ссылке)` };
   const [catAttrs, description, skuMap] = await Promise.all([
-    ozonClient.fetchCategoryAttributes(Number(item.description_category_id), Number(item.type_id)).catch(() => [] as CategoryAttr[]),
-    ozonClient.fetchProductDescription(offerId).catch(() => ''),
-    ozonClient.fetchSkusByOffer([offerId]).catch(() => new Map<string, string>()),
+    c.fetchCategoryAttributes(Number(item.description_category_id), Number(item.type_id)).catch(() => [] as CategoryAttr[]),
+    c.fetchProductDescription(offerId).catch(() => ''),
+    c.fetchSkusByOffer([offerId]).catch(() => new Map<string, string>()),
   ]);
   const sku = skuMap.get(offerId);
-  const [rating] = sku ? await ozonClient.fetchContentRating([sku]).catch(() => []) : [];
+  const [rating] = sku ? await c.fetchContentRating([sku]).catch(() => []) : [];
   const have = new Map<number, ProductAttr>((item.attributes ?? []).map((a: ProductAttr) => [Number(a.id), a]));
   const filled: Array<{ id: number; name: string; value: string }> = [];
   const empty: Array<{ id: number; name: string; required: boolean; botCanFill: boolean; hint?: string }> = [];
@@ -52,7 +59,7 @@ export async function cardAudit(offerId: string) {
     else empty.push({ id: c.id, name: c.name, required: !!c.is_required, botCanFill: !(c.dictionary_id && c.dictionary_id > 0) && !LOCKED_ATTRIBUTES.has(Number(c.id)), hint: c.description?.slice(0, 160) });
   }
   return {
-    offerId, sku: sku ?? null, name: item.name,
+    store: storeLabel(store), offerId, sku: sku ?? null, name: item.name,
     contentRating: rating ? {
       total: rating.rating,
       groups: (rating.groups ?? []).map((g: any) => ({
@@ -69,13 +76,17 @@ export async function cardAudit(offerId: string) {
   };
 }
 
-/** Правка карточки ботом (без подтверждения — так решил владелец), с журналом для отката. */
-export async function cardUpdate(offerId: string, changes: Array<{ attribute_id: number; value: string }>, reason?: string) {
+/**
+ * Правка карточки ботом, с журналом для отката. Наш магазин — сразу (так решил владелец).
+ * Магазин друга — только после кнопки «✅ Заполнить»: сохраняем как pending, применяет applyPendingChange.
+ */
+export async function cardUpdate(offerId: string, changes: Array<{ attribute_id: number; value: string }>, reason?: string, store: OzonStoreKey = 'own') {
   const list = (changes ?? []).filter((c) => c && Number.isFinite(Number(c.attribute_id)) && String(c.value ?? '').trim());
   if (!list.length) return { error: 'нет изменений' };
-  const [item] = await ozonClient.fetchProductAttributes([offerId]);
-  if (!item) return { error: `товар ${offerId} на Ozon не найден` };
-  const catAttrs: CategoryAttr[] = await ozonClient.fetchCategoryAttributes(Number(item.description_category_id), Number(item.type_id));
+  const client = clientFor(store);
+  const [item] = await client.fetchProductAttributes([offerId]).catch(() => [] as any[]);
+  if (!item) return { error: `артикул ${offerId} в магазине «${storeLabel(store)}» не найден` };
+  const catAttrs: CategoryAttr[] = await client.fetchCategoryAttributes(Number(item.description_category_id), Number(item.type_id));
   const byId = new Map(catAttrs.map((c) => [Number(c.id), c]));
   const have = new Map<number, ProductAttr>((item.attributes ?? []).map((a: ProductAttr) => [Number(a.id), a]));
   const refused: Array<{ attribute_id: number; why: string }> = [];
@@ -90,17 +101,27 @@ export async function cardUpdate(offerId: string, changes: Array<{ attribute_id:
     apply.push({ id, name: meta.name, before: valuesText(have.get(id)), after: [value], complexId: Number(meta.attribute_complex_id ?? 0) });
   }
   if (!apply.length) return { applied: [], refused };
-  const taskId = await ozonClient.updateProductAttributes([{
+  const planned = apply.map((a) => ({ name: a.name, before: a.before.join('; ').slice(0, 200) || '—', after: a.after.join('; ').slice(0, 200) }));
+  if (store === 'friend') {
+    const pending = await prisma.ozonCardChange.create({
+      data: { offerId, store, status: 'pending', changes: JSON.stringify(apply), reason: reason?.slice(0, 500) ?? null },
+    });
+    return {
+      needsApproval: true, changeId: pending.id, planned, refused,
+      note: 'Это магазин друга: ничего ещё НЕ изменено. Под ответом кнопка «✅ Заполнить» — правка уйдёт в Ozon только после нажатия. Напиши владельцу, что было → что станет.',
+    };
+  }
+  const taskId = await client.updateProductAttributes([{
     offer_id: offerId,
     attributes: apply.map((a) => ({ id: a.id, complex_id: a.complexId, values: a.after.map((v) => ({ value: v })) })),
   }]);
   const log = await prisma.ozonCardChange.create({
-    data: { offerId, changes: JSON.stringify(apply.map(({ complexId, ...rest }) => ({ ...rest, complexId }))), reason: reason?.slice(0, 500) ?? null, taskId },
+    data: { offerId, store, status: 'applied', changes: JSON.stringify(apply), reason: reason?.slice(0, 500) ?? null, taskId },
   });
   logger.info({ offerId, ids: apply.map((a) => a.id), taskId }, '[OzonBot] карточка изменена ботом');
   return {
     changeId: log.id, taskId,
-    applied: apply.map((a) => ({ name: a.name, before: a.before.join('; ').slice(0, 200) || '—', after: a.after.join('; ').slice(0, 200) })),
+    applied: planned,
     refused,
     note: 'Ozon проверит карточку модерацией (обычно до суток). Откатить: card_revert с changeId.',
   };
@@ -110,22 +131,47 @@ export async function cardUpdate(offerId: string, changes: Array<{ attribute_id:
 export async function cardRevert(changeId?: string, offerId?: string) {
   const row = changeId
     ? await prisma.ozonCardChange.findUnique({ where: { id: changeId } })
-    : offerId ? await prisma.ozonCardChange.findFirst({ where: { offerId, revertedAt: null }, orderBy: { createdAt: 'desc' } }) : null;
+    : offerId ? await prisma.ozonCardChange.findFirst({ where: { offerId, revertedAt: null, status: 'applied' }, orderBy: { createdAt: 'desc' } }) : null;
   if (!row) return { error: 'правка не найдена' };
+  if (row.status !== 'applied') return { error: row.status === 'pending' ? 'эта правка ещё не применена (ждёт кнопки)' : 'эта правка была отменена' };
   if (row.revertedAt) return { error: 'эта правка уже откачена' };
   const changes = JSON.parse(row.changes) as Array<{ id: number; name: string; before: string[]; complexId?: number }>;
-  const taskId = await ozonClient.updateProductAttributes([{
+  const taskId = await clientFor(row.store as OzonStoreKey).updateProductAttributes([{
     offer_id: row.offerId,
     attributes: changes.map((c) => ({ id: c.id, complex_id: Number(c.complexId ?? 0), values: (c.before.length ? c.before : ['']).map((v) => ({ value: v })) })),
   }]);
   await prisma.ozonCardChange.update({ where: { id: row.id }, data: { revertedAt: new Date() } });
-  return { reverted: changes.map((c) => c.name), offerId: row.offerId, taskId };
+  return { reverted: changes.map((c) => c.name), offerId: row.offerId, store: storeLabel(row.store as OzonStoreKey), taskId };
+}
+
+/** Кнопка «✅ Заполнить» под предложением правки карточки друга. */
+export async function applyPendingChange(changeId: string): Promise<{ ok: boolean; text: string }> {
+  const row = await prisma.ozonCardChange.findUnique({ where: { id: changeId } });
+  if (!row) return { ok: false, text: 'Правка не найдена.' };
+  if (row.status === 'applied') return { ok: false, text: 'Эта правка уже применена.' };
+  if (row.status !== 'pending') return { ok: false, text: 'Эта правка отменена.' };
+  const changes = JSON.parse(row.changes) as Array<{ id: number; name: string; before: string[]; after: string[]; complexId?: number }>;
+  const taskId = await clientFor(row.store as OzonStoreKey).updateProductAttributes([{
+    offer_id: row.offerId,
+    attributes: changes.map((c) => ({ id: c.id, complex_id: Number(c.complexId ?? 0), values: c.after.map((v) => ({ value: v })) })),
+  }]);
+  await prisma.ozonCardChange.update({ where: { id: row.id }, data: { status: 'applied', taskId } });
+  logger.info({ offerId: row.offerId, store: row.store, taskId }, '[OzonBot] правка карточки применена по кнопке');
+  return { ok: true, text: `✅ Отправил в Ozon (${storeLabel(row.store as OzonStoreKey)}, ${row.offerId}): ${changes.map((c) => c.name).join(', ')}.\nOzon проверит до суток. Откатить: «верни как было ${row.offerId}».` };
+}
+
+/** Кнопка «✖ Не надо». */
+export async function cancelPendingChange(changeId: string): Promise<string> {
+  const row = await prisma.ozonCardChange.findUnique({ where: { id: changeId } });
+  if (!row || row.status !== 'pending') return 'Нечего отменять.';
+  await prisma.ozonCardChange.update({ where: { id: row.id }, data: { status: 'cancelled' } });
+  return 'Ок, карточку не меняю.';
 }
 
 /** Последние правки карточек ботом (для отчёта и отката). */
-export async function cardChanges(limit = 10) {
-  const rows = await prisma.ozonCardChange.findMany({ orderBy: { createdAt: 'desc' }, take: Math.min(Math.max(limit, 1), 30) });
-  return rows.map((r) => ({ changeId: r.id, offerId: r.offerId, at: r.createdAt, reverted: !!r.revertedAt, reason: r.reason, changes: (JSON.parse(r.changes) as any[]).map((c) => c.name) }));
+export async function cardChanges(limit = 10, store: OzonStoreKey = 'own') {
+  const rows = await prisma.ozonCardChange.findMany({ where: { store }, orderBy: { createdAt: 'desc' }, take: Math.min(Math.max(limit, 1), 30) });
+  return rows.map((r) => ({ changeId: r.id, offerId: r.offerId, at: r.createdAt, status: r.status, reverted: !!r.revertedAt, reason: r.reason, changes: (JSON.parse(r.changes) as any[]).map((c) => c.name) }));
 }
 
 const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -134,12 +180,15 @@ const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
  * Цена, минимальная цена владельца, индекс цены Ozon и маржа по юнит-экономике — ТОЛЬКО ЧТЕНИЕ.
  * Маржа — оценка: цена − себестоимость − комиссия Ozon − логистика − эквайринг − налог 4%.
  */
-export async function priceCheck(offerIds: string[]) {
+export async function priceCheck(offerIds: string[], store: OzonStoreKey = 'own') {
   const ids = [...new Set((offerIds ?? []).map(String).filter(Boolean))].slice(0, 50);
   if (!ids.length) return { error: 'нет артикулов' };
+  // Себестоимость знаем только своих товаров (база админки); у друга — своя админка.
   const [items, costs] = await Promise.all([
-    ozonClient.fetchPriceInfo(ids),
-    prisma.product.findMany({ where: { OR: [{ ozonOfferId: { in: ids } }, { sku: { in: ids } }] }, select: { sku: true, ozonOfferId: true, costPrice: true, packagingCost: true, name: true } }),
+    clientFor(store).fetchPriceInfo(ids),
+    store === 'own'
+      ? prisma.product.findMany({ where: { OR: [{ ozonOfferId: { in: ids } }, { sku: { in: ids } }] }, select: { sku: true, ozonOfferId: true, costPrice: true, packagingCost: true, name: true } })
+      : Promise.resolve([] as any[]),
   ]);
   const costOf = new Map<string, { cost: number; name: string }>();
   for (const c of costs as any[]) {
@@ -169,9 +218,71 @@ export async function priceCheck(offerIds: string[]) {
       minCompetitorOnOzon: num(pi.ozon_index_data?.min_price) || null,
       minCompetitorOutside: num(pi.external_index_data?.min_price) || null,
       actions: (it.marketing_actions?.actions ?? []).map((a: any) => a.title).slice(0, 5),
-      rule: 'Только для совета. Цену и минимальную цену меняет владелец сам; ниже minPriceByOwner не советовать.',
+      rule: store === 'own'
+        ? 'Только для совета. Цену и минимальную цену меняет владелец сам; ниже minPriceByOwner не советовать.'
+        : 'Магазин друга: себестоимости нет — прибыль и маржу не считать. Цены только для совета.',
     };
   });
+}
+
+// ---------------------------------------------------------------- поиск товара: артикул, SKU, ссылка, название
+
+const catalogCache = new Map<OzonStoreKey, { at: number; items: Array<{ offerId: string; name: string }> }>();
+const norm = (v: string) => String(v ?? '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+async function catalogOf(store: OzonStoreKey) {
+  const hit = catalogCache.get(store);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.items;
+  const items = (await clientFor(store).fetchCatalog()).map((x) => ({ offerId: x.offerId, name: x.name }));
+  catalogCache.set(store, { at: Date.now(), items });
+  return items;
+}
+export function resetCatalogCache() { catalogCache.clear(); }
+
+/** SKU из ссылки ozon.kz/ozon.ru: …/product/nazvanie-1834467291/ → 1834467291. */
+export function skuFromOzonLink(text: string): string | null {
+  const m = String(text ?? '').match(/ozon\.[a-z]{2,3}\/(?:[\w-]+\/)*product\/[^\s?#]*?(\d{5,})\/?(?=[?#\s]|$)/i);
+  return m ? m[1] : null;
+}
+
+/** Найти товар по тому, как его назвал владелец: артикул продавца, SKU Ozon, ссылка или часть названия. */
+export async function findProduct(query: string, store: OzonStoreKey = 'own') {
+  const q = String(query ?? '').trim().slice(0, 300);
+  if (!q) return { error: 'пустой запрос' };
+  const c = clientFor(store);
+  const label = storeLabel(store);
+  const linkSku = skuFromOzonLink(q);
+  if (linkSku) {
+    const found = await c.fetchProductsBySku([linkSku]).catch(() => []);
+    return found.length
+      ? { store: label, how: 'ссылка → SKU', matches: found }
+      : { store: label, matches: [], note: `SKU ${linkSku} из ссылки не найден в магазине «${label}» — возможно, это товар другого продавца.` };
+  }
+  if (/^ozon\.[a-z]+\/t\//i.test(q.replace(/^https?:\/\//, ''))) {
+    return { store: label, matches: [], note: 'Это короткая ссылка — откройте её и пришлите полную ссылку (с /product/) или название товара.' };
+  }
+  const token = q.replace(/^артикул\s*/i, '').trim();
+  if (!/\s/.test(token)) {
+    const [exact] = await c.fetchProductAttributes([token]).catch(() => [] as any[]);
+    if (exact) return { store: label, how: 'артикул', matches: [{ offerId: token, name: String(exact.name ?? '') }] };
+    if (/^\d{4,}$/.test(token)) {
+      const bySku = await c.fetchProductsBySku([token]).catch(() => []);
+      if (bySku.length) return { store: label, how: 'SKU Ozon', matches: bySku };
+    }
+  }
+  const words = norm(q).split(' ').filter((w) => w.length >= 2 && !['проверь', 'карточку', 'карточка', 'товар', 'разбери', 'цены', 'цена', 'на'].includes(w));
+  if (!words.length) return { store: label, matches: [], note: 'Не понял, какой товар. Напишите часть названия, артикул, SKU или ссылку.' };
+  const catalog = await catalogOf(store);
+  const scored = catalog.map((p) => {
+    const hay = norm(`${p.name} ${p.offerId}`);
+    return { ...p, score: words.filter((w) => hay.includes(w)).length };
+  }).filter((p) => p.score > 0);
+  const best = Math.max(0, ...scored.map((p) => p.score));
+  const need = words.length <= 2 ? words.length : Math.ceil(words.length * 0.6);
+  const matches = scored.filter((p) => p.score === best && best >= need).slice(0, 8).map(({ offerId, name }) => ({ offerId, name }));
+  return matches.length
+    ? { store: label, how: 'название', matches, more: scored.filter((p) => p.score === best).length > 8 }
+    : { store: label, matches: [], note: `По словам «${q}» в магазине «${label}» ничего не нашёл (в каталоге ${catalog.length} товаров на продаже).` };
 }
 
 /** Excel/CSV из Ozon (например «Поисковые запросы») → компактная таблица текстом для Claude. */

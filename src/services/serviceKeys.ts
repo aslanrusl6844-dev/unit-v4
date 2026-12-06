@@ -11,6 +11,7 @@ export const SERVICE_KEYS = [
   { name: 'GEMINI_API_KEY', label: 'Gemini — голосовые сообщения, картинки', hint: 'aistudio.google.com → Get API key' },
   { name: 'OPENAI_API_KEY', label: 'OpenAI — запасной для голоса и картинок', hint: 'platform.openai.com → API keys, начинается на sk-' },
   { name: 'SMS_API_KEY', label: 'SMS (SMSC) — коды входа', hint: 'логин:пароль от smsc.kz' },
+  { name: 'FRIEND_OZON_KEY', label: 'Ozon друга — Озон-бот (кнопка «🏪 Магазин»)', hint: 'Client-Id:Api-Key из кабинета Ozon Seller друга, через двоеточие', test: true },
 ] as const;
 export type ServiceKeyName = (typeof SERVICE_KEYS)[number]['name'];
 const NAMES = new Set<string>(SERVICE_KEYS.map((k) => k.name));

@@ -382,3 +382,80 @@ describe('Озон-бот: длинное число — не номера сб�
     assert.equal(bot.looksLikePickNumbers('есть 12 и 105'), true);
   });
 });
+
+describe('Озон-бот: поиск товара и магазин друга', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const an = require('../src/services/ozonAnalyst.service');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const oc = require('../src/integrations/ozon.client');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const mgr = require('../src/services/ozonManager.service');
+  const changes: Row[] = [];
+  beforeEach(() => {
+    changes.length = 0;
+    an.resetCatalogCache();
+    stub.ozonCardChange = {
+      create: async (a: Row) => { const r = { id: 'f' + (changes.length + 1), revertedAt: null, createdAt: new Date(), ...a.data }; changes.push(r); return r; },
+      findUnique: async (a: Row) => changes.find((c) => c.id === a.where.id) ?? null,
+      update: async (a: Row) => { const r = changes.find((c) => c.id === a.where.id)!; Object.assign(r, a.data); return r; },
+      findMany: async () => changes,
+    };
+  });
+
+  test('ключ «Client-Id:Api-Key» разбирается, мусор — нет', () => {
+    assert.deepEqual(oc.parseOzonKeyPair(' 123456 : abcd-ef12-3456 '), { clientId: '123456', apiKey: 'abcd-ef12-3456' });
+    assert.equal(oc.parseOzonKeyPair('abc'), null);
+  });
+
+  test('SKU из ссылки ozon.kz', () => {
+    assert.equal(an.skuFromOzonLink('https://ozon.kz/product/chaynik-elektricheskiy-1834467291/?at=xyz'), '1834467291');
+    assert.equal(an.skuFromOzonLink('просто текст 123'), null);
+  });
+
+  test('find_product: длинное число — сначала артикул, потом SKU', async () => {
+    ozonClient.fetchProductAttributes = async () => { throw new Error('404'); };
+    ozonClient.fetchProductsBySku = async (skus: string[]) => (skus[0] === '6492495812' ? [{ offerId: 'VS-FC-250', name: 'Мист Fruit Crush', sku: '6492495812' }] : []);
+    const r = await an.findProduct('6492495812');
+    assert.equal(r.how, 'SKU Ozon');
+    assert.equal(r.matches[0].offerId, 'VS-FC-250');
+  });
+
+  test('find_product: по части названия, несколько вариантов → кнопки', async () => {
+    ozonClient.fetchProductAttributes = async () => [];
+    ozonClient.fetchCatalog = async () => [
+      { offerId: 'VS-1', name: 'Мист Victoria\'s Secret Fruit Crush 250 мл', active: true, images: [] },
+      { offerId: 'VS-2', name: 'Мист Victoria\'s Secret Bombshell 250 мл', active: true, images: [] },
+      { offerId: 'K-1', name: 'Чайник электрический', active: true, images: [] },
+    ];
+    const one = await an.findProduct('fruit crush');
+    assert.deepEqual(one.matches.map((m: Row) => m.offerId), ['VS-1']);
+    const buttons: any[] = [];
+    const many: any = await mgr.runTool('find_product', { query: 'мист victoria' }, { chatId: '1', buttons });
+    assert.equal(many.matches.length, 2);
+    assert.equal(buttons.length, 2);
+    assert.equal(buttons[0][0].callback_data, 'pk:VS-1');
+  });
+
+  test('магазин друга: правка карточки ждёт кнопки, продажи недоступны', async () => {
+    process.env.FRIEND_OZON_KEY = '777:friend-api-key-123';
+    const friend = oc.friendOzonClient;
+    const sent: any[] = [];
+    friend.fetchProductAttributes = async () => [{ name: 'Свеча', description_category_id: 1, type_id: 2, attributes: [] }];
+    friend.fetchCategoryAttributes = async () => [{ id: 4191, name: 'Аннотация', dictionary_id: 0 }];
+    friend.updateProductAttributes = async (items: any[]) => { sent.push(items); return 'TF'; };
+    const buttons: any[] = [];
+    const r: any = await mgr.runTool('card_update', { offer_id: 'F-1', changes: [{ attribute_id: 4191, value: 'Новое описание' }] }, { chatId: '1', store: 'friend', buttons });
+    assert.equal(r.needsApproval, true);
+    assert.equal(sent.length, 0, 'до кнопки в Ozon ничего не уходит');
+    assert.equal(buttons[0][0].callback_data, `ok:${r.changeId}`);
+    const ok = await an.applyPendingChange(r.changeId);
+    assert.equal(ok.ok, true);
+    assert.equal(sent.length, 1);
+    assert.equal(changes[0].status, 'applied');
+    const again = await an.applyPendingChange(r.changeId);
+    assert.equal(again.ok, false, 'второе нажатие не применяет повторно');
+    const sales: any = await mgr.runTool('day_sales', {}, { store: 'friend' });
+    assert.match(String(sales.error), /только по своему магазину/);
+    delete process.env.FRIEND_OZON_KEY;
+  });
+});
