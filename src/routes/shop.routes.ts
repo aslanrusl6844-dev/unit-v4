@@ -619,6 +619,42 @@ shopRouter.post('/reviews/upload-photo', (req, res, next) => {
   }
 });
 
+const REVIEW_VIDEO_TYPES: Record<string, string> = { 'video/mp4': 'mp4', 'video/3gpp': '3gp', 'video/quicktime': 'mov', 'video/webm': 'webm' };
+const REVIEW_VIDEO_MAX_MB = 60;
+const reviewVideoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: REVIEW_VIDEO_MAX_MB * 1024 * 1024 } });
+
+/**
+ * Видео отзыва (до 60 с, до 60 МБ) — multipart/form-data, поле "file", поле "sku".
+ * Как у фото: кладём в Blob и отдаём { url }; в сам отзыв адрес попадает через POST /reviews (поле video).
+ */
+shopRouter.post('/reviews/upload-video', (req, res, next) => {
+  reviewVideoUpload.single('file')(req, res, (err: any) => {
+    if (err) {
+      if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: `Видео слишком большое, максимум ${REVIEW_VIDEO_MAX_MB} МБ` });
+      logger.error({ err }, '[Shop API] Ошибка чтения multipart-запроса при загрузке видео отзыва');
+      return res.status(400).json({ error: 'Не удалось прочитать файл', details: String(err?.message ?? err) });
+    }
+    next();
+  });
+}, async (req, res) => {
+  const sku = req.body?.sku;
+  if (!sku || typeof sku !== 'string') return res.status(400).json({ error: 'Поле sku обязательно (товар, к которому видео)' });
+  const file = (req as any).file as Express.Multer.File | undefined;
+  if (!file) return res.status(400).json({ error: 'Файл не передан (поле "file")' });
+  if (!env.blobToken) return res.status(501).json({ error: 'добавьте Blob', details: 'BLOB_READ_WRITE_TOKEN не задан — загрузка видео недоступна.' });
+  const ext = REVIEW_VIDEO_TYPES[file.mimetype];
+  if (!ext) return res.status(400).json({ error: `Недопустимый формат видео: ${file.mimetype}. Разрешено: mp4, 3gp, mov, webm` });
+  try {
+    const safeSku = sku.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const random = Math.random().toString(36).slice(2, 10);
+    const blob = await put(`reviews/${safeSku}/video-${random}.${ext}`, file.buffer, { access: 'public', contentType: file.mimetype, token: env.blobToken });
+    res.json({ url: blob.url });
+  } catch (err: any) {
+    logger.error({ err }, '[Shop API] Ошибка загрузки видео отзыва');
+    res.status(500).json({ error: 'Не удалось загрузить видео', details: String(err?.message ?? err) });
+  }
+});
+
 const RETURN_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const RETURN_PHOTO_MAX_MB = 6;
 const RETURN_PHOTO_MAX_BYTES = RETURN_PHOTO_MAX_MB * 1024 * 1024;
@@ -745,9 +781,11 @@ const createShopReviewSchema = z.object({
   tags: z.union([z.string(), z.array(z.string())]).optional().nullable(),
   authorName: z.string().optional().nullable(),
   authorPhone: z.string().min(1),
-  // 0–3 ссылки на фото с нашего Blob (результат /reviews/upload-photo) —
+  // 0–5 ссылок на фото с нашего Blob (результат /reviews/upload-photo) —
   // именно https, не абы какая строка: без валидной ссылки фото не сохранится.
-  photos: z.array(z.string().url().startsWith('https://', 'Фото должно быть https-ссылкой')).max(3, 'Не больше 3 фото').optional(),
+  photos: z.array(z.string().url().startsWith('https://', 'Фото должно быть https-ссылкой')).max(5, 'Не больше 5 фото').optional(),
+  // Одно видео отзыва (результат /reviews/upload-video).
+  video: z.string().url().startsWith('https://', 'Видео должно быть https-ссылкой').optional().nullable(),
 });
 
 /**
@@ -820,6 +858,7 @@ shopRouter.post('/reviews', async (req, res) => {
         // Текстовый отзыв без фото по-прежнему нормален — photos тогда null,
         // не "[]" (то же самое для чтения, но null честнее отражает "фото не было").
         photos: data.photos?.length ? JSON.stringify(data.photos) : null,
+        video: data.video || null,
       },
     });
     res.status(201).json({ ...review, photos: data.photos ?? [] });
