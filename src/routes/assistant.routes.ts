@@ -73,7 +73,7 @@ assistantRouter.post('/', async (req, res) => {
   const messages = sanitizeMessages(req.body?.messages);
   if (!messages.length || messages[messages.length - 1].role !== 'user') return res.status(400).json({ error: 'Нужен хотя бы один вопрос' });
 
-  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' });
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   const ac = new AbortController();
   res.on('close', () => ac.abort());
