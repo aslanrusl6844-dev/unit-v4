@@ -81,7 +81,7 @@ export function videoDto(v: any, creatorName: string, liked = false) {
 export function streamDto(s: any, creatorName: string) {
   return {
     id: s.id, title: s.title, status: isOnAir(s) ? 'live' : s.status === 'live' ? 'ended' : s.status,
-    skus: parseSkus(s.skus), scheduledAt: s.scheduledAt, startedAt: s.startedAt, endedAt: s.endedAt, creatorName,
+    skus: parseSkus(s.skus), scheduledAt: s.scheduledAt, startedAt: s.startedAt, endedAt: s.endedAt, creatorName, provider: s.provider ?? 'agora',
     replayUrl: s.replayUrl ?? null, likes: s.likes ?? 0, views: s.views ?? 0, viewers: 0, creatorId: s.creatorId ?? '',
   };
 }
