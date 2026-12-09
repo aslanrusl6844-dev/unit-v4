@@ -138,6 +138,19 @@ describe('Код входа в WhatsApp', () => {
     assert.equal(v.status, 200, JSON.stringify(v.json));
   });
 
+  test('тестовый номер (LOGIN_TEST_CODES): по кнопке WhatsApp код всё равно уходит в WhatsApp', async () => {
+    process.env.LOGIN_TEST_CODES = '77779998877:1234';
+    try {
+      const r = await call('POST', '/api/shop/auth/request-code', { phone: '+7 777 999 88 77', channel: 'whatsapp' });
+      assert.equal(r.status, 200, JSON.stringify(r.json));
+      assert.equal(r.json.whatsapp, true);
+      assert.equal(r.json.test, undefined);
+      assert.equal(messages.length, 1);
+    } finally {
+      delete process.env.LOGIN_TEST_CODES;
+    }
+  });
+
   test('шаблона нет: сервер сам создаёт его (AUTHENTICATION, ru, кнопка копирования), коды пока не шлёт', async () => {
     templateStatus = null;
     const cfg = await call('GET', '/api/shop/auth/wa/config');
