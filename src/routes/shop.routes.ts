@@ -1970,7 +1970,9 @@ shopRouter.post('/auth/request-code', async (req, res) => {
       const wait = Math.ceil((LOGIN_CODE_RESEND_MS - (Date.now() - existing.sentAt.getTime())) / 1000);
       return res.status(429).json({ error: `Код уже отправлен. Повторить можно через ${wait} с`, reason: 'too_soon', retryAfter: wait });
     }
-    const testCode = loginTestCode(phone);
+    // Тестовый номер (для проверяющих Google/Apple) — заранее известный код, но только для SMS-входа:
+    // по кнопке «Получить код в WhatsApp» код по-настоящему уходит в WhatsApp.
+    const testCode = parsed.data.channel === 'whatsapp' ? null : loginTestCode(phone);
     if (testCode) {
       const tdata = { codeHash: loginCodeHash(phone, testCode), expiresAt: new Date(Date.now() + LOGIN_CODE_TTL_MS), attempts: 0, sentAt: new Date() };
       await prisma.shopLoginCode.upsert({ where: { phone }, update: tdata, create: { phone, ...tdata } });
