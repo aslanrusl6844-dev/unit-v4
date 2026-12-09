@@ -22,6 +22,7 @@ import { searchStreets } from '../services/streets.service';
 import { sendBroadcast } from '../services/pushBroadcast.service';
 import { businessRolesOf, deleteCustomerAccount } from '../services/accountDeletion.service';
 import { checkWaLogin, startWaLogin, waLoginEnabled, waLoginNumber } from '../services/whatsappLogin.service';
+import { sendWaOtp, waOtpDailyLimit, waOtpLimit, waOtpReady } from '../services/whatsappOtp.service';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { deliveryFeeFor, deliveryFeeOfOrder } from '../config/shopDelivery';
 import { fiscalizeOrder, ofdReceiptUrl, rekassaAuto } from '../services/rekassa.service';
@@ -1946,7 +1947,7 @@ const loginTestCode = (phone: string): string | null => {
   return null;
 };
 
-const loginCodeRequestSchema = z.object({ phone: z.string().min(1) });
+const loginCodeRequestSchema = z.object({ phone: z.string().min(1), channel: z.enum(['auto', 'whatsapp']).optional() });
 const loginCodeVerifySchema = z.object({ phone: z.string().min(1), code: z.string().regex(/^\d{4}$/) });
 
 /**
@@ -1975,6 +1976,27 @@ shopRouter.post('/auth/request-code', async (req, res) => {
       await prisma.shopLoginCode.upsert({ where: { phone }, update: tdata, create: { phone, ...tdata } });
       logger.warn({ phone: phone.slice(-4) }, '[LoginCode] тестовый номер: код заранее известен, SMS/пуш не отправляются');
       return res.json({ ok: true, expiresIn: Math.round(LOGIN_CODE_TTL_MS / 1000), sms: false, push: false, test: true });
+    }
+    // Код в WhatsApp (платно, ~9–10 ₸): только по кнопке «Получить код в WhatsApp» и только с одобренным шаблоном.
+    if (parsed.data.channel === 'whatsapp') {
+      if (!(await waOtpReady())) return res.status(503).json({ error: 'Код в WhatsApp пока недоступен', reason: 'wa_disabled' });
+      const limit = await waOtpLimit(phone);
+      if (limit?.reason === 'phone_hour') {
+        return res.status(429).json({ error: 'Слишком много кодов на этот номер. Попробуйте позже или войдите другим способом', reason: 'too_many', retryAfter: limit.retryAfter });
+      }
+      if (limit?.reason === 'daily') {
+        logger.error({ limit: waOtpDailyLimit() }, '[WaOtp] достигнут суточный лимит кодов в WhatsApp');
+        return res.status(503).json({ error: 'Код в WhatsApp сейчас недоступен. Войдите другим способом', reason: 'wa_daily_limit' });
+      }
+      const waCode = String(randomInt(1000, 10000));
+      const waData = { codeHash: loginCodeHash(phone, waCode), expiresAt: new Date(Date.now() + LOGIN_CODE_TTL_MS), attempts: 0, sentAt: new Date() };
+      await prisma.shopLoginCode.upsert({ where: { phone }, update: waData, create: { phone, ...waData } });
+      if (!(await sendWaOtp(phone, waCode))) {
+        await prisma.shopLoginCode.deleteMany({ where: { phone } });
+        return res.status(502).json({ error: 'Не удалось отправить код в WhatsApp. Проверьте, что на этом номере есть WhatsApp, или войдите другим способом', reason: 'wa_failed' });
+      }
+      logger.info({ phone: phone.slice(-4) }, '[WaOtp] код отправлен в WhatsApp');
+      return res.json({ ok: true, expiresIn: Math.round(LOGIN_CODE_TTL_MS / 1000), sms: false, push: false, whatsapp: true });
     }
     const device = await prisma.shopCustomerPushToken.findUnique({ where: { phone } });
     const code = String(randomInt(1000, 10000));
@@ -2013,8 +2035,10 @@ shopRouter.post('/auth/request-code', async (req, res) => {
 
 // --- Вход через WhatsApp (покупатель сам отправляет код на наш номер — бесплатно) ------------------
 /** Включён ли вход через WhatsApp — приложение показывает кнопку только при enabled. */
-shopRouter.get('/auth/wa/config', (_req, res) => {
-  res.json({ enabled: waLoginEnabled(), number: waLoginEnabled() ? waLoginNumber() : null });
+shopRouter.get('/auth/wa/config', async (_req, res) => {
+  // otp: true — сервер может сам прислать код в WhatsApp (шаблон одобрен Meta).
+  const otp = await waOtpReady().catch(() => false);
+  res.json({ enabled: waLoginEnabled(), number: waLoginEnabled() ? waLoginNumber() : null, otp });
 });
 
 shopRouter.post('/auth/wa/start', async (req, res) => {
