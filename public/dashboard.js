@@ -11419,7 +11419,7 @@ function renderMmLiveStreams(thead, tbody, allRows) {
       <td><input type="checkbox" data-stream-sel="${s.id}" ${mmStreamSel.has(s.id) ? 'checked' : ''} ${s.onAir ? 'disabled title="Идущий эфир сначала остановите"' : ''} /></td>
       <td>${mmEsc(s.creatorName)}</td>
       <td>${mmEsc(s.title)}${(s.cats || []).length ? `<br><span style="font-size:11px;color:var(--accent)">${s.cats.map(catTitle).filter(Boolean).map(mmEsc).join(' · ')}</span>` : ''}<br><span style="color:var(--text-faint);font-size:11px">ID: <code>${mmEsc(s.id)}</code></span></td>
-      <td>${statusOf(s)}</td>
+      <td>${statusOf(s)}${s.provider === 'cloudflare' ? '<br><span style="font-size:11px;color:#f38020">Cloudflare</span>' : s.status !== 'scheduled' ? '<br><span style="font-size:11px;color:var(--text-faint)">Agora</span>' : ''}</td>
       <td>${s.startedAt ? fmt(s.startedAt) : fmt(s.scheduledAt)}</td>
       <td>${fmt(s.endedAt)}</td>
       <td class="num">${s.peakViewers ?? 0}</td>
@@ -11460,12 +11460,14 @@ function renderMmLiveStreams(thead, tbody, allRows) {
       </div>
       <p class="panel__hint" style="margin:6px 0 0">«Удалить повторы» — стирает только запись (R2), эфир остаётся в списке. «Целиком» — эфир, запись, чат и напоминания пропадут и из админки, и из приложения. Идущий эфир сначала остановите.</p>
     </td></tr>`;
-  tbody.innerHTML = `<tr><td colspan="${cols}" id="mmAgoraUsage" style="background:#fff7ec">Загружаю расход минут Agora…</td></tr>` + toolbar
+  tbody.innerHTML = `<tr><td colspan="${cols}" id="mmLiveProvider" style="background:#f3f8ff">Загружаю «Сервис эфиров»…</td></tr>`
+    + `<tr><td colspan="${cols}" id="mmAgoraUsage" style="background:#fff7ec">Загружаю расход минут Agora…</td></tr>` + toolbar
     + section('live', '🔴 Сейчас в эфире', live, 'Сейчас никто не в эфире')
     + section('upcoming', '📅 Анонсы', upcoming, 'Анонсов нет')
     + section('ended', '✅ Завершённые', ended, 'Завершённых эфиров нет')
     + section('all', '📋 Все эфиры', rows, mmLiveStreamCat ? 'В этой вкладке эфиров нет' : 'Эфиров пока не было');
 
+  mmLoadLiveProvider();
   mmLoadAgoraUsage();
   const lists = { live, upcoming, ended, all: rows };
   tbody.querySelectorAll('[data-stream-cat]').forEach((b) => b.addEventListener('click', () => { mmLiveStreamCat = b.dataset.streamCat; renderMmCreators(); }));
@@ -11519,6 +11521,57 @@ function renderMmLiveStreams(thead, tbody, allRows) {
   }));
 }
 
+
+// ---- Сервис эфиров: бесплатные минуты Agora → Cloudflare Stream Live (сам переключается при лимите) ----
+async function mmLoadLiveProvider(data) {
+  const box = document.getElementById('mmLiveProvider');
+  if (!box) return;
+  try {
+    const p = data || await api('/shop-admin/live/provider');
+    const n = (x) => Number(x || 0).toLocaleString('ru-RU');
+    const pct = Math.min(100, Math.round((p.agora.used / p.freeMinutes) * 100));
+    const barColor = p.agora.used >= p.limitMinutes ? 'var(--loss)' : p.agora.used >= p.warnMinutes ? '#e6a700' : 'var(--accent)';
+    const monthName = new Date(`${p.month}-01T00:00:00Z`).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
+    const nextName = p.next.provider === 'cloudflare' ? 'Cloudflare' : 'Agora';
+    let note = '';
+    if (p.next.reason === 'cloudflare_not_ready') note = '⚠️ Cloudflare Stream ещё не подключён — пока все эфиры идут через Agora.';
+    else if (p.next.reason === 'limit_reached') note = `Бесплатные минуты закончились — новые эфиры идут через Cloudflare. 1-го числа вернутся на Agora.`;
+    else if (p.agora.used >= p.warnMinutes) note = `Скоро лимит: при ${n(p.limitMinutes)} мин новые эфиры сами пойдут через Cloudflare.`;
+    const modeBtn = (m, title, sub) => `<button class="btn ${p.mode === m ? '' : 'btn--ghost'}" data-live-mode="${m}" style="padding:6px 12px;text-align:left;line-height:1.25"><b>${title}</b><br><span style="font-size:11px;opacity:.8">${sub}</span></button>`;
+    box.innerHTML = `
+      <div style="display:flex;flex-wrap:wrap;gap:18px;align-items:flex-end">
+        <div><div style="font-size:12px;color:var(--text-faint)">Сервис эфиров · ${mmEsc(monthName)}</div><b style="font-size:20px">${n(p.agora.used)}</b> <span style="color:var(--text-faint)">из ${n(p.freeMinutes)} бесплатных минут Agora</span></div>
+        <div><div style="font-size:12px;color:var(--text-faint)">Новые эфиры сейчас через</div><b style="font-size:20px;color:${p.next.provider === 'cloudflare' ? '#f38020' : 'var(--accent)'}">${nextName}</b></div>
+        <div><div style="font-size:12px;color:var(--text-faint)">Cloudflare за месяц</div><b style="font-size:20px">${n(p.cloudflare.minutes)} мин</b> <span style="color:var(--text-faint)">≈ $${Number(p.cloudflare.costUsd).toFixed(2)}</span></div>
+        <button class="link-btn" id="mmLiveProviderRefresh">обновить</button>
+      </div>
+      <div style="height:6px;background:#eee;border-radius:3px;margin-top:8px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${barColor}"></div></div>
+      ${note ? `<div style="margin-top:8px;font-size:13px">${mmEsc(note)}</div>` : ''}
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
+        ${modeBtn('auto', 'Авто (рекомендуется)', `Agora до ${n(p.limitMinutes)} мин, потом Cloudflare`)}
+        ${modeBtn('agora', 'Только Agora', 'после лимита — платно')}
+        ${modeBtn('cloudflare', 'Только Cloudflare', p.cloudflare.ready ? '$1 за 1 000 мин' : 'не подключён')}
+      </div>
+      <div style="font-size:12px;color:var(--text-faint);margin-top:6px">
+        Минуты считает сервер по эфирам (ведущий + зрители + запись) — без задержки${p.agora.reported != null ? `; по отчёту Agora — ${n(p.agora.reported)} мин (обновляется до суток), берётся большее` : ''}.
+        Уведомление в Telegram и пуш — при ${n(p.warnMinutes)} и ${n(p.limitMinutes)} мин. Эфир, который уже идёт, площадку не меняет.
+        Cloudflare: ${p.cloudflare.configured ? (p.cloudflare.ready ? 'подключён ✅' : 'ключ есть, эфиры через него ещё не включены') : 'нет ключа (Настройки → Ключи сервисов → CLOUDFLARE_STREAM_TOKEN)'}.
+      </div>`;
+    document.getElementById('mmLiveProviderRefresh')?.addEventListener('click', () => mmLoadLiveProvider());
+    box.querySelectorAll('[data-live-mode]').forEach((b) => b.addEventListener('click', async () => {
+      const mode = b.dataset.liveMode;
+      if (mode === p.mode) return;
+      if (mode === 'cloudflare' && !p.cloudflare.ready && !confirm('Cloudflare ещё не подключён — эфиры всё равно пойдут через Agora, пока его не подключат. Сохранить?')) return;
+      try {
+        const next = await api('/shop-admin/live/provider', { method: 'PATCH', body: JSON.stringify({ mode }) });
+        mmLoadLiveProvider(next);
+      } catch (err) { alert(err.message); }
+    }));
+  } catch (err) {
+    const el = document.getElementById('mmLiveProvider');
+    if (el) el.textContent = `Сервис эфиров: ошибка — ${err.message}`;
+  }
+}
 
 // ---- Расход минут Agora: бесплатные 10 000 в месяц, сколько потрачено, примерно сколько должны ----
 let mmAgoraUsageCache = null;

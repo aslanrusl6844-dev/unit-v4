@@ -1314,10 +1314,31 @@ model LiveStream {
   replayUntil   DateTime? // повтор хранится до этой даты, потом удаляется сам (R2 + приложение); пусто — навсегда
   likes         Int       @default(0) // ♥ эфира/повтора
   views         Int       @default(0) // открытия повтора
+  provider      String    @default("agora") // площадка видео эфира: agora | cloudflare (выбирается при старте)
   createdAt    DateTime  @default(now())
 
   @@index([status])
   @@index([creatorId])
+}
+
+/// Минуты эфиров за месяц (UTC, как у Agora): ведущий + зрители + запись, по площадкам.
+/// Считает сервер по «пульсу» ведущего — без задержки, в отличие от отчёта Agora.
+model LiveUsageMonth {
+  month         String    @id // YYYY-MM
+  agoraSec      Int       @default(0)
+  cloudflareSec Int       @default(0)
+  warnedAt      DateTime? // отправлено «бесплатные минуты заканчиваются»
+  limitAt       DateTime? // отправлено «лимит — новые эфиры через Cloudflare»
+  updatedAt     DateTime  @updatedAt
+}
+
+/// Выбор площадки эфиров (одна строка id=1). mode: auto | agora | cloudflare.
+model LiveProviderConfig {
+  id           Int      @id @default(1)
+  mode         String   @default("auto")
+  limitMinutes Int      @default(9500)
+  warnMinutes  Int      @default(9000)
+  updatedAt    DateTime @updatedAt
 }
 
 model LiveChatMessage {

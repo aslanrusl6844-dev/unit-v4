@@ -323,3 +323,19 @@ export async function editOrderNotify(order: TelegramOrderInput, status: 'paid' 
     logger.error({ err: String(err?.message ?? err), orderId: order.id, status }, '[Telegram] editOrderNotify упал');
   }
 }
+
+/** Служебное сообщение владельцу во все TELEGRAM_CHAT_IDS (без кнопок). Ошибки — только в лог. */
+export async function sendTelegramAdminText(text: string): Promise<number> {
+  const ids = chatIds();
+  if (!env.telegramBotToken || !ids.length) return 0;
+  let ok = 0;
+  for (const chatId of ids) {
+    try {
+      const res = await telegramApi('sendMessage', { chat_id: chatId, text, disable_web_page_preview: true });
+      if (res.ok) ok += 1;
+    } catch (err) {
+      logger.warn({ err: String((err as any)?.message ?? err) }, '[Telegram] служебное сообщение не ушло');
+    }
+  }
+  return ok;
+}

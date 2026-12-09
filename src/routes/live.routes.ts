@@ -17,6 +17,7 @@ import {
 import { uploadPublicFile } from '../services/mediaStorage.service';
 import { creatorPage, listCreators } from '../services/liveCreators.service';
 import { agoraMonthUsage, agoraUsageConfigured } from '../services/agoraUsage.service';
+import { chooseProvider, providerStatus, recordStreamBeat, setProviderConfig } from '../services/liveProvider.service';
 
 /**
  * My Market Live.
@@ -626,6 +627,8 @@ liveRouter.post('/creator/streams/start', async (req, res) => {
   try {
     await closeStaleStreams();
     const now = new Date();
+    // Площадка видео: бесплатные минуты Agora, потом Cloudflare (liveProvider.service). Эфир, который уже идёт, свою не меняет.
+    const choice = await chooseProvider(now);
     let s: any;
     let wasLive = false;
     if (req.body?.streamId) {
@@ -633,7 +636,10 @@ liveRouter.post('/creator/streams/start', async (req, res) => {
       if (!s || s.creatorId !== creator.id) return res.status(404).json({ error: 'Эфир не найден' });
       if (s.status === 'ended') return res.status(409).json({ error: 'Этот эфир уже завершён' });
       wasLive = s.status === 'live';
-      s = await prisma.liveStream.update({ where: { id: s.id }, data: { status: 'live', startedAt: s.startedAt ?? now, lastBeatAt: now } });
+      s = await prisma.liveStream.update({
+        where: { id: s.id },
+        data: { status: 'live', startedAt: s.startedAt ?? now, lastBeatAt: now, ...(wasLive ? {} : { provider: choice.provider }) },
+      });
     } else {
       const parsed = streamSchema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ error: 'Укажите название и хотя бы один товар' });
@@ -646,14 +652,14 @@ liveRouter.post('/creator/streams/start', async (req, res) => {
         await stopRecording(p);
       }
       s = await prisma.liveStream.create({
-        data: { creatorId: creator.id, title: parsed.data.title, channel: newChannel(), status: 'live', skus: JSON.stringify(cleanSkus(parsed.data.skus)), startedAt: now, lastBeatAt: now },
+        data: { creatorId: creator.id, title: parsed.data.title, channel: newChannel(), status: 'live', skus: JSON.stringify(cleanSkus(parsed.data.skus)), startedAt: now, lastBeatAt: now, provider: choice.provider },
       });
     }
     // Запись повтора — в фоне, чтобы не задерживать старт эфира.
     if (s.status === 'live' && s.recState !== 'recording') waitUntil(startRecording(s).catch(() => undefined));
     // 🔔 Подписчикам креатора — пуш «эфир начался» (только при настоящем старте, не при повторном входе).
     if (!wasLive) waitUntil(notifyFollowers(s, creator.name).catch(() => 0));
-    res.json({ ...streamDto(s, creator.name), join: { appId: AGORA_APP_ID, channel: s.channel, token: agoraToken(s.channel, 'host') } });
+    res.json({ ...streamDto(s, creator.name), provider: s.provider ?? 'agora', join: { appId: AGORA_APP_ID, channel: s.channel, token: agoraToken(s.channel, 'host') } });
   } catch (err) {
     logger.error({ err }, '[Live] start упал');
     res.status(500).json({ error: 'Не удалось начать эфир' });
@@ -667,7 +673,10 @@ liveRouter.post('/creator/streams/:id/beat', async (req, res) => {
   const viewers = s ? await viewersOf(s.channel) : 0;
   if (!s || s.creatorId !== creator.id) return res.status(404).json({ error: 'Эфир не найден' });
   if (s.status !== 'live') return res.status(409).json({ error: 'Эфир завершён' });
-  await prisma.liveStream.update({ where: { id: s.id }, data: { lastBeatAt: new Date(), peakViewers: Math.max(s.peakViewers ?? 0, viewers) } });
+  const now = new Date();
+  // Минуты эфира за прошедший промежуток: ведущий + зрители (+ запись) — для лимита бесплатных минут.
+  await recordStreamBeat(s, 1 + viewers + (s.recState === 'recording' ? 1 : 0), now);
+  await prisma.liveStream.update({ where: { id: s.id }, data: { lastBeatAt: now, peakViewers: Math.max(s.peakViewers ?? 0, viewers) } });
   res.json({ ok: true, viewers });
 });
 
@@ -764,6 +773,28 @@ liveAdminRouter.post('/streams/bulk-delete', async (req, res) => {
     }
   }
   res.json({ ok: true, done, skipped });
+});
+
+/** Сервис эфиров: минуты за месяц, режим (auto / agora / cloudflare), куда пойдёт следующий эфир. */
+liveAdminRouter.get('/provider', async (_req, res) => {
+  try {
+    res.json(await providerStatus());
+  } catch (err: any) {
+    logger.warn({ err: String(err?.message ?? err) }, '[Live] provider status');
+    res.status(500).json({ error: 'Не удалось получить данные' });
+  }
+});
+
+liveAdminRouter.patch('/provider', async (req, res) => {
+  const mode = req.body?.mode;
+  if (mode !== undefined && !['auto', 'agora', 'cloudflare'].includes(mode)) return res.status(400).json({ error: 'Неверный режим' });
+  try {
+    await setProviderConfig({ mode, limitMinutes: req.body?.limitMinutes, warnMinutes: req.body?.warnMinutes });
+    res.json(await providerStatus());
+  } catch (err: any) {
+    logger.warn({ err: String(err?.message ?? err) }, '[Live] provider save');
+    res.status(500).json({ error: 'Не удалось сохранить' });
+  }
 });
 
 /** Расход минут Agora за месяц и примерная сумма к оплате (?month=YYYY-MM). */
