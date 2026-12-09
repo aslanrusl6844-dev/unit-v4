@@ -697,6 +697,16 @@ model ShopWaLogin {
   @@index([phone, createdAt])
 }
 
+/// Каждый код входа, отправленный В WhatsApp (платно) — для лимитов на номер и на сутки.
+model ShopWaOtpSend {
+  id        String   @id @default(cuid())
+  phone     String
+  createdAt DateTime @default(now())
+
+  @@index([phone, createdAt])
+  @@index([createdAt])
+}
+
 model ShopLoginCode {
   phone     String   @id
   codeHash  String

@@ -13,7 +13,8 @@ export const SERVICE_KEYS = [
   { name: 'SMS_API_KEY', label: 'SMS (SMSC) — коды входа', hint: 'логин:пароль от smsc.kz' },
   { name: 'WHATSAPP_LOGIN_NUMBER', label: 'WhatsApp — номер для входа покупателей', hint: 'номер, добавленный в Meta, цифрами: 77001234567' },
   { name: 'WHATSAPP_APP_SECRET', label: 'WhatsApp — секрет приложения Meta (My Market Login)', hint: 'developers.facebook.com → My Market Login → Настройки → Основное → Секрет приложения' },
-  { name: 'WHATSAPP_TOKEN', label: 'WhatsApp — постоянный токен (ответ «Вы вошли»)', hint: 'business.facebook.com → Настройки → Системные пользователи → Создать токен' },
+  { name: 'WHATSAPP_TOKEN', label: 'WhatsApp — постоянный токен (ответ «Вы вошли», коды входа)', hint: 'business.facebook.com → Настройки → Системные пользователи → Создать токен' },
+  { name: 'WHATSAPP_OTP_DAILY_LIMIT', label: 'WhatsApp — лимит кодов входа в сутки (защита от трат)', hint: 'число, по умолчанию 200; 0 — коды в WhatsApp выключены' },
   { name: 'FRIEND_OZON_KEY', label: 'Ozon друга — Озон-бот (кнопка «🏪 Магазин»)', hint: 'Client-Id:Api-Key из кабинета Ozon Seller друга, через двоеточие', test: true },
 ] as const;
 export type ServiceKeyName = (typeof SERVICE_KEYS)[number]['name'];
