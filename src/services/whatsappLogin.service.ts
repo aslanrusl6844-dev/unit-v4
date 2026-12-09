@@ -98,6 +98,16 @@ export async function handleWaWebhook(body: any, reply: ReplyFn = sendWaReply): 
     for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
       const value = change?.value ?? {};
       const phoneNumberId = String(value?.metadata?.phone_number_id ?? '');
+      // Статусы наших сообщений (коды входа): не доставлено — пишем причину от Meta в лог.
+      for (const st of Array.isArray(value?.statuses) ? value.statuses : []) {
+        const to = String(st?.recipient_id ?? '').slice(-4);
+        if (st?.status === 'failed') {
+          const e = Array.isArray(st?.errors) ? st.errors[0] : undefined;
+          logger.warn({ to, code: e?.code, title: e?.title, details: e?.error_data?.details ?? e?.message }, '[WaStatus] сообщение не доставлено');
+        } else {
+          logger.info({ to, status: st?.status }, '[WaStatus] статус сообщения');
+        }
+      }
       for (const m of Array.isArray(value?.messages) ? value.messages : []) {
         const from = String(m?.from ?? '');
         const text = String(m?.text?.body ?? m?.button?.text ?? '');
