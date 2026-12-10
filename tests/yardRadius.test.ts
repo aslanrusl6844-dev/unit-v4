@@ -28,6 +28,7 @@ const tables: { shop: Row[]; item: Row[]; order: Row[]; settings: Row[] } = { sh
 function match(row: Row, where: Row = {}): boolean {
   return Object.entries(where).every(([k, v]) => {
     if (v && typeof v === 'object' && 'in' in v) return v.in.includes(row[k]);
+    if (v && typeof v === 'object' && 'not' in v) return row[k] !== v.not;
     return row[k] === v;
   });
 }
@@ -419,5 +420,37 @@ describe('видео-инструкция для покупателей (одн�
     assert.equal(tables.shop[0].radiusMeters, 300);
     const page = (await call('GET', `/api/shop/yard/shop/${s.id}?${q(100)}`)).json;
     assert.equal(page.videoUrl, 'https://v/shop.mp4');
+  });
+});
+
+describe('Профиль магазина из кабинета: фото, название, номер Kaspi', () => {
+  test('фото сохраняется (и старым приложением без телефона) и видно в /yard/shop-photos', async () => {
+    const s = seedShop();
+    const r = await call('POST', '/api/shop/yard/shop-photo', { shopId: s.id, photo: 'https://cdn/x.jpg' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(tables.shop[0].photo, 'https://cdn/x.jpg');
+    assert.deepEqual((await call('GET', '/api/shop/yard/shop-photos')).json.photos, { [s.id]: 'https://cdn/x.jpg' });
+    assert.equal((await call('POST', '/api/shop/yard/shop-photo', { shopId: s.id, photo: 'javascript:alert(1)' })).status, 400);
+    assert.equal((await call('POST', '/api/shop/yard/shop-photo', { shopId: 'nope', photo: 'https://cdn/x.jpg' })).status, 404);
+  });
+
+  test('чужой телефон — 403; название сохраняется и видно в /yard/shop-names', async () => {
+    const s = seedShop();
+    assert.equal((await call('POST', '/api/shop/yard/shop-name', { shopId: s.id, name: 'Мереке', phone: '+7 701 000 00 00' })).status, 403);
+    assert.equal((await call('POST', '/api/shop/yard/shop-name', { shopId: s.id, name: '  Мереке  ', phone: s.phone })).status, 200);
+    assert.equal(tables.shop[0].name, 'Мереке');
+    assert.deepEqual((await call('GET', '/api/shop/yard/shop-names')).json.names, { [s.id]: 'Мереке' });
+    assert.equal((await call('POST', '/api/shop/yard/shop-name', { shopId: s.id, name: 'М' })).status, 400);
+  });
+
+  test('номер Kaspi — только с телефоном владельца; покупатель видит его через GET', async () => {
+    const s = seedShop();
+    assert.equal((await call('POST', '/api/shop/yard/shop-kaspi', { shopId: s.id, kaspi: '+7 777 123 45 67', payeeName: 'Аслан', payeeSurname: 'Т' })).status, 403);
+    const ok = await call('POST', '/api/shop/yard/shop-kaspi', { shopId: s.id, phone: s.phone, kaspi: '+7 777 123 45 67', payeeName: 'Аслан', payeeSurname: 'Т' });
+    assert.equal(ok.status, 200, JSON.stringify(ok.json));
+    const g = (await call('GET', `/api/shop/yard/shop-kaspi?shopId=${s.id}`)).json;
+    assert.equal(g.kaspi, '77771234567');
+    assert.equal(g.name, 'Аслан');
+    assert.equal((await call('GET', '/api/shop/yard/shop-kaspi?shopId=nope')).json.kaspi, null);
   });
 });

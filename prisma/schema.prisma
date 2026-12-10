@@ -857,6 +857,10 @@ model YardShop {
   bannerUrl    String?  // фото-баннер магазина
   videoUrl     String?  // ссылка на видео продавца (mp4)
   tickerText   String?  // текст бегущей строки акций
+  // Номер Kaspi для перевода покупателем и получатель (имя/фамилия как в Kaspi) — меняет владелец в кабинете.
+  kaspi        String?
+  payeeName    String?
+  payeeSurname String?
 
   items     YardItem[]
   orders    YardOrder[]
