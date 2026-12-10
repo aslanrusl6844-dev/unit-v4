@@ -771,6 +771,96 @@ yardRouter.get('/yard/shops/:id/messages', async (req, res) => {
  * — до одобрения здесь просто shop:null, не ошибка. Заказы отдаём с
  * телефоном покупателя ТОЛЬКО с accepted и дальше — симметрично покупателю.
  */
+/*
+ * Профиль магазина двора из кабинета продавца: фото (аватар), название, номер Kaspi.
+ * Раньше приложение хранило их в старом бэкенде Rork — после переезда эти адреса
+ * отвечали 404 («Cannot POST /api/shop/yard/shop-photo»). Теперь — в YardShop.
+ * Владелец — по телефону (как /yard/mine/*). Фото и название старые версии приложения
+ * шлют без телефона — принимаем (видно в логе); номер Kaspi — только с телефоном владельца.
+ */
+const shopProfileSchema = z.object({
+  shopId: z.string().min(1).max(64),
+  phone: z.string().max(32).optional(),
+});
+
+async function shopForProfileEdit(body: unknown, needPhone: boolean): Promise<{ shop?: any; status?: number; error?: string }> {
+  const parsed = shopProfileSchema.safeParse(body);
+  if (!parsed.success) return { status: 400, error: 'Неверные данные' };
+  const shop = await prisma.yardShop.findUnique({ where: { id: parsed.data.shopId } });
+  if (!shop) return { status: 404, error: 'Магазин не найден' };
+  const phone = parsed.data.phone ? normalizePhone(parsed.data.phone) : null;
+  if (phone && phone !== shop.phone) return { status: 403, error: 'Это не ваш магазин' };
+  if (!phone && needPhone) return { status: 403, error: 'Нужен телефон владельца — обновите приложение' };
+  if (!phone) logger.info({ shopId: shop.id }, '[Yard] профиль магазина без телефона (старое приложение)');
+  return { shop };
+}
+
+yardRouter.post('/yard/shop-photo', async (req, res) => {
+  const photo = typeof req.body?.photo === 'string' ? req.body.photo.trim() : '';
+  if (photo && !/^https:\/\/\S+$/i.test(photo)) return res.status(400).json({ error: 'Нужна ссылка https на фото' });
+  try {
+    const r = await shopForProfileEdit(req.body, false);
+    if (!r.shop) return res.status(r.status!).json({ error: r.error });
+    await prisma.yardShop.update({ where: { id: r.shop.id }, data: { photo: photo || null } });
+    res.json({ ok: true, photo: photo || null });
+  } catch (err: any) {
+    logger.error({ err }, '[Yard] POST /yard/shop-photo упал');
+    res.status(500).json({ error: 'Не удалось сохранить фото' });
+  }
+});
+
+yardRouter.post('/yard/shop-name', async (req, res) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim().replace(/\s+/g, ' ') : '';
+  if (name.length < 2 || name.length > 60) return res.status(400).json({ error: 'Название — от 2 до 60 символов' });
+  try {
+    const r = await shopForProfileEdit(req.body, false);
+    if (!r.shop) return res.status(r.status!).json({ error: r.error });
+    await prisma.yardShop.update({ where: { id: r.shop.id }, data: { name } });
+    res.json({ ok: true, name });
+  } catch (err: any) {
+    logger.error({ err }, '[Yard] POST /yard/shop-name упал');
+    res.status(500).json({ error: 'Не удалось сохранить название' });
+  }
+});
+
+yardRouter.post('/yard/shop-kaspi', async (req, res) => {
+  const kaspi = normalizePhone(String(req.body?.kaspi ?? ''));
+  const clean = (v: unknown) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, 40) : '');
+  if (!kaspi) return res.status(400).json({ error: 'Номер Kaspi — телефон, например +7 777 123 45 67' });
+  try {
+    const r = await shopForProfileEdit(req.body, true);
+    if (!r.shop) return res.status(r.status!).json({ error: r.error });
+    await prisma.yardShop.update({
+      where: { id: r.shop.id },
+      data: { kaspi, payeeName: clean(req.body?.payeeName) || null, payeeSurname: clean(req.body?.payeeSurname) || null },
+    });
+    res.json({ ok: true, kaspi });
+  } catch (err: any) {
+    logger.error({ err }, '[Yard] POST /yard/shop-kaspi упал');
+    res.status(500).json({ error: 'Не удалось сохранить номер Kaspi' });
+  }
+});
+
+/** Номер Kaspi магазина для перевода: {kaspi, name, surname}; не задан — {kaspi:null}. */
+yardRouter.get('/yard/shop-kaspi', async (req, res) => {
+  const shopId = String(req.query.shopId ?? '').slice(0, 64);
+  if (!shopId) return res.status(400).json({ error: 'Нужен shopId' });
+  const shop = await prisma.yardShop.findUnique({ where: { id: shopId }, select: { kaspi: true, payeeName: true, payeeSurname: true } }).catch(() => null);
+  res.json({ kaspi: shop?.kaspi ?? null, name: shop?.payeeName ?? '', surname: shop?.payeeSurname ?? '' });
+});
+
+/** Фото всех активных магазинов: {photos:{shopId:url}}. */
+yardRouter.get('/yard/shop-photos', async (_req, res) => {
+  const rows = await prisma.yardShop.findMany({ where: { archived: false, photo: { not: null } }, select: { id: true, photo: true } }).catch(() => []);
+  res.json({ photos: Object.fromEntries((rows as any[]).filter((r) => r.photo).map((r) => [r.id, r.photo])) });
+});
+
+/** Названия всех активных магазинов: {names:{shopId:name}}. */
+yardRouter.get('/yard/shop-names', async (_req, res) => {
+  const rows = await prisma.yardShop.findMany({ where: { archived: false }, select: { id: true, name: true } }).catch(() => []);
+  res.json({ names: Object.fromEntries((rows as any[]).map((r) => [r.id, r.name])) });
+});
+
 yardRouter.get('/yard/mine', async (req, res) => {
   const normalizedPhone = normalizePhone(String(req.query.phone ?? ''));
   if (!normalizedPhone) return res.status(400).json({ error: 'Некорректный номер телефона' });
