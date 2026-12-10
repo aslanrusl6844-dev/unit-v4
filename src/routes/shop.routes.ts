@@ -26,6 +26,7 @@ import { sendWaOtp, waOtpDailyLimit, waOtpLimit, waOtpReady } from '../services/
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { deliveryFeeFor, deliveryFeeOfOrder } from '../config/shopDelivery';
 import { fiscalizeOrder, ofdReceiptUrl, rekassaAuto } from '../services/rekassa.service';
+import { MANAGER_NAME, QUESTION_MAX, QUESTION_MIN, QUESTIONS_PER_HOUR, answerQuestionInBackground, questionToDto } from '../services/productQuestions.service';
 import {
   applyWowToItems, activeWowPercent, getWowSettings, getCurrentMembership, membershipSavings, effectiveStatus, wowPriceOf, pushToCustomer,
 } from '../services/wow.service';
@@ -533,8 +534,22 @@ shopRouter.get('/products/:sku/reviews', async (req, res) => {
     const product = await prisma.product.findFirst({ where: { OR: [{ sku: param }, { shopArticle: param }] } });
     const skuCandidates = Array.from(new Set([param, product?.sku, product?.shopArticle].filter((s): s is string => !!s)));
     const reviews = await prisma.shopReview.findMany({ where: { sku: { in: skuCandidates } }, orderBy: { date: 'desc' } });
+    // Лайки «полезный отзыв»: число у каждого и liked — лайкнул ли этот покупатель (?phone=).
+    const ids = reviews.map((r) => r.id);
+    const myPhone = normalizePhone(String(req.query.phone ?? ''));
+    const likeCounts = new Map<string, number>();
+    const mine = new Set<string>();
+    if (ids.length) {
+      const grouped = await prisma.shopReviewLike.groupBy({ by: ['reviewId'], where: { reviewId: { in: ids } }, _count: { reviewId: true } });
+      for (const g of grouped as Array<{ reviewId: string; _count: { reviewId: number } }>) likeCounts.set(g.reviewId, g._count.reviewId);
+      if (myPhone) {
+        const my = await prisma.shopReviewLike.findMany({ where: { reviewId: { in: ids }, phone: myPhone }, select: { reviewId: true } });
+        for (const l of my) mine.add(l.reviewId);
+      }
+    }
     // photos — только новое поле; старые отзывы (photos=null) отдают [], а
     // не null, чтобы карточке не пришлось отдельно проверять null vs массив.
+    // Телефон автора наружу не отдаём.
     res.json(reviews.map((r) => {
       let photos: string[] = [];
       try {
@@ -542,7 +557,8 @@ shopRouter.get('/products/:sku/reviews', async (req, res) => {
       } catch {
         photos = [];
       }
-      return { ...r, photos };
+      const { authorPhone: _hidden, reports: _reports, ...rest } = r as any;
+      return { ...rest, photos, likes: likeCounts.get(r.id) ?? 0, liked: mine.has(r.id) };
     }));
   } catch (err: any) {
     res.status(500).json({ error: 'Не удалось получить отзывы', details: String(err?.message ?? err) });
@@ -866,6 +882,100 @@ shopRouter.post('/reviews', async (req, res) => {
   } catch (err: any) {
     logger.error({ err }, '[Shop API] POST /reviews упал');
     res.status(500).json({ error: 'Не удалось сохранить отзыв', details: String(err?.message ?? err) });
+  }
+});
+
+/** «Полезный отзыв»: лайк/снять лайк. Один на телефон. */
+shopRouter.post('/reviews/:id/like', async (req, res) => {
+  const phone = normalizePhone(String(req.body?.phone ?? ''));
+  if (!phone) return res.status(400).json({ error: 'Войдите, чтобы отметить отзыв' });
+  try {
+    const review = await prisma.shopReview.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    if (!review) return res.status(404).json({ error: 'Отзыв не найден' });
+    const existing = await prisma.shopReviewLike.findUnique({ where: { reviewId_phone: { reviewId: review.id, phone } } });
+    if (existing) await prisma.shopReviewLike.delete({ where: { id: existing.id } });
+    else await prisma.shopReviewLike.create({ data: { reviewId: review.id, phone } });
+    const likes = await prisma.shopReviewLike.count({ where: { reviewId: review.id } });
+    res.json({ likes, liked: !existing });
+  } catch (err: any) {
+    logger.error({ err }, '[Shop API] POST /reviews/:id/like упал');
+    res.status(500).json({ error: 'Не удалось сохранить', details: String(err?.message ?? err) });
+  }
+});
+
+/** Жалоба на отзыв — счётчик в админке и сообщение владельцу. Отзыв не скрывается сам. */
+shopRouter.post('/reviews/:id/report', async (req, res) => {
+  const phone = normalizePhone(String(req.body?.phone ?? ''));
+  if (!phone) return res.status(400).json({ error: 'Войдите, чтобы пожаловаться' });
+  const reason = String(req.body?.reason ?? '').trim().slice(0, 200);
+  try {
+    const review = await prisma.shopReview.update({ where: { id: req.params.id }, data: { reports: { increment: 1 } } }).catch(() => null);
+    if (!review) return res.status(404).json({ error: 'Отзыв не найден' });
+    const { sendTelegramAdminText } = await import('../lib/telegram');
+    await sendTelegramAdminText(`⚠️ Жалоба на отзыв (${review.reports})
+${review.name}: «${String(review.text ?? '').slice(0, 200)}»${reason ? `
+Причина: ${reason}` : ''}
+Удалить можно в админке: Отзывы → Отзывы покупателей.`).catch(() => 0);
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Не удалось отправить жалобу', details: String(err?.message ?? err) });
+  }
+});
+
+/** Вопросы о товаре (как у Озона): новые сверху, скрытые админом не показываются. */
+shopRouter.get('/products/:sku/questions', async (req, res) => {
+  try {
+    const param = req.params.sku;
+    const product = await prisma.product.findFirst({ where: { OR: [{ sku: param }, { shopArticle: param }] } });
+    const skus = Array.from(new Set([param, product?.sku, product?.shopArticle].filter((s): s is string => !!s)));
+    const rows = await prisma.shopQuestion.findMany({ where: { sku: { in: skus }, hidden: false }, orderBy: { createdAt: 'desc' }, take: 200 });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ count: rows.length, managerName: MANAGER_NAME, items: rows.map((q) => questionToDto(q)) });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Не удалось получить вопросы', details: String(err?.message ?? err) });
+  }
+});
+
+/** Один вопрос — приложение спрашивает, пока ждёт ответ («печатает ответ…»). */
+shopRouter.get('/questions/:id', async (req, res) => {
+  try {
+    const q = await prisma.shopQuestion.findUnique({ where: { id: req.params.id } });
+    if (!q || q.hidden) return res.status(404).json({ error: 'Вопрос не найден' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(questionToDto(q));
+  } catch (err: any) {
+    res.status(500).json({ error: 'Не удалось получить вопрос', details: String(err?.message ?? err) });
+  }
+});
+
+const askQuestionSchema = z.object({
+  text: z.string().trim().min(QUESTION_MIN, 'Слишком короткий вопрос').max(QUESTION_MAX, 'Вопрос слишком длинный'),
+  phone: z.string().min(5),
+  name: z.string().trim().max(60).optional().nullable(),
+});
+
+/** Задать вопрос. Нужен вход (телефон). Ответ ИИ приходит в фоне за несколько секунд. */
+shopRouter.post('/products/:sku/questions', async (req, res) => {
+  const parsed = askQuestionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const msg = parsed.error.issues[0]?.path[0] === 'phone' ? 'Войдите, чтобы задать вопрос' : parsed.error.issues[0]?.message;
+    return res.status(400).json({ error: msg || 'Неверный вопрос' });
+  }
+  const phone = normalizePhone(parsed.data.phone);
+  if (!phone) return res.status(400).json({ error: 'Войдите, чтобы задать вопрос' });
+  try {
+    const product = await prisma.product.findFirst({ where: { OR: [{ sku: req.params.sku }, { shopArticle: req.params.sku }] } });
+    if (!product) return res.status(404).json({ error: 'Товар не найден' });
+    const recent = await prisma.shopQuestion.count({ where: { authorPhone: phone, createdAt: { gte: new Date(Date.now() - 3600_000) } } });
+    if (recent >= QUESTIONS_PER_HOUR) return res.status(429).json({ error: 'Слишком много вопросов. Попробуйте через час.' });
+    const q = await prisma.shopQuestion.create({
+      data: { sku: product.sku, authorPhone: phone, authorName: parsed.data.name?.trim() || null, text: parsed.data.text },
+    });
+    void answerQuestionInBackground(q.id);
+    res.status(201).json(questionToDto(q));
+  } catch (err: any) {
+    logger.error({ err }, '[Shop API] POST /products/:sku/questions упал');
+    res.status(500).json({ error: 'Не удалось отправить вопрос', details: String(err?.message ?? err) });
   }
 });
 

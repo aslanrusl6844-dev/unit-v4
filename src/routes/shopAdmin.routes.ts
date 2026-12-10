@@ -251,6 +251,89 @@ shopAdminRouter.post('/reminders/test', async (req, res) => {
   }
 });
 
+// ===== Вопросы покупателей (ответ My Market Manager) и отзывы приложения =====
+shopAdminRouter.get('/questions', async (req, res) => {
+  try {
+    const onlyUnanswered = req.query.status === 'unanswered';
+    const rows = await prisma.shopQuestion.findMany({ where: onlyUnanswered ? { answer: null } : {}, orderBy: { createdAt: 'desc' }, take: 300 });
+    const skus = Array.from(new Set(rows.map((r) => r.sku)));
+    const products = skus.length ? await prisma.product.findMany({ where: { sku: { in: skus } }, select: { sku: true, name: true, shopArticle: true } }) : [];
+    const bySku = new Map(products.map((p) => [p.sku, p]));
+    res.json(rows.map((r) => ({ ...r, productName: bySku.get(r.sku)?.name ?? r.sku, article: bySku.get(r.sku)?.shopArticle ?? null })));
+  } catch (err: any) {
+    res.status(500).json({ error: 'Не удалось получить вопросы', details: String(err?.message ?? err) });
+  }
+});
+
+shopAdminRouter.patch('/questions/:id', async (req, res) => {
+  const data: Record<string, unknown> = {};
+  if (typeof req.body?.answer === 'string') {
+    const a = req.body.answer.trim().slice(0, 1500);
+    data.answer = a || null;
+    data.answeredAt = a ? new Date() : null;
+    data.answeredBy = a ? 'admin' : null;
+  }
+  if (typeof req.body?.hidden === 'boolean') data.hidden = req.body.hidden;
+  if (!Object.keys(data).length) return res.status(400).json({ error: 'Нечего менять' });
+  try {
+    const q = await prisma.shopQuestion.update({ where: { id: req.params.id }, data });
+    res.json(q);
+  } catch (err: any) {
+    res.status(404).json({ error: 'Вопрос не найден', details: String(err?.message ?? err) });
+  }
+});
+
+/** Попросить ИИ ответить заново (старый ответ стирается). */
+shopAdminRouter.post('/questions/:id/regenerate', async (req, res) => {
+  try {
+    const { answerQuestionInBackground } = await import('../services/productQuestions.service');
+    await prisma.shopQuestion.update({ where: { id: req.params.id }, data: { answer: null, answeredAt: null, answeredBy: null } });
+    await answerQuestionInBackground(req.params.id);
+    const q = await prisma.shopQuestion.findUnique({ where: { id: req.params.id } });
+    res.json(q);
+  } catch (err: any) {
+    res.status(500).json({ error: 'Не удалось получить ответ ИИ', details: String(err?.message ?? err) });
+  }
+});
+
+shopAdminRouter.delete('/questions/:id', async (req, res) => {
+  try {
+    await prisma.shopQuestion.delete({ where: { id: req.params.id } });
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(404).json({ error: 'Вопрос не найден', details: String(err?.message ?? err) });
+  }
+});
+
+/** Отзывы покупателей из приложения — новые сверху; с жалобами можно поднять наверх (?sort=reports). */
+shopAdminRouter.get('/shop-reviews', async (req, res) => {
+  try {
+    const orderBy = req.query.sort === 'reports' ? [{ reports: 'desc' as const }, { date: 'desc' as const }] : [{ date: 'desc' as const }];
+    const rows = await prisma.shopReview.findMany({ orderBy, take: 300 });
+    const skus = Array.from(new Set(rows.map((r) => r.sku)));
+    const products = skus.length ? await prisma.product.findMany({ where: { OR: [{ sku: { in: skus } }, { shopArticle: { in: skus } }] }, select: { sku: true, name: true, shopArticle: true } }) : [];
+    const byKey = new Map<string, string>();
+    for (const p of products) { byKey.set(p.sku, p.name); if (p.shopArticle) byKey.set(p.shopArticle, p.name); }
+    res.json(rows.map((r) => {
+      let photos: string[] = [];
+      try { photos = r.photos ? JSON.parse(r.photos) : []; } catch { photos = []; }
+      return { id: r.id, sku: r.sku, productName: byKey.get(r.sku) ?? r.sku, name: r.name, rating: r.rating, text: r.text, date: r.date, photos, video: r.video, reports: r.reports };
+    }));
+  } catch (err: any) {
+    res.status(500).json({ error: 'Не удалось получить отзывы', details: String(err?.message ?? err) });
+  }
+});
+
+shopAdminRouter.delete('/shop-reviews/:id', async (req, res) => {
+  try {
+    await prisma.shopReviewLike.deleteMany({ where: { reviewId: req.params.id } });
+    await prisma.shopReview.delete({ where: { id: req.params.id } });
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(404).json({ error: 'Отзыв не найден', details: String(err?.message ?? err) });
+  }
+});
+
 // Число отзывов по списку sku разом — для колонки "Отзывы" в таблице
 // товаров My Market (без x-app-key, это админский путь).
 shopAdminRouter.get('/reviews-count', async (req, res) => {

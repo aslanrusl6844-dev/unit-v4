@@ -2091,8 +2091,81 @@ function wireReviewsButtonOnce() {
   });
 }
 
+// ===== My Market: вопросы покупателей и отзывы приложения =====
+let mmQaWired = false;
+function mmWireQaOnce() {
+  if (mmQaWired) return;
+  mmQaWired = true;
+  document.getElementById('mmQOnlyUnanswered')?.addEventListener('change', () => mmLoadQuestions());
+  document.getElementById('mmReviewsByReports')?.addEventListener('change', () => mmLoadShopReviews());
+}
+async function mmLoadQuestions() {
+  const box = document.getElementById('mmQuestionsList');
+  if (!box) return;
+  const only = document.getElementById('mmQOnlyUnanswered')?.checked;
+  let rows = [];
+  try { rows = await api('/shop-admin/questions' + (only ? '?status=unanswered' : '')); } catch (e) { box.innerHTML = `<p style="color:#DC2626">${mmEsc(e.message)}</p>`; return; }
+  if (!rows.length) { box.innerHTML = '<p style="color:var(--text-faint)">Вопросов пока нет</p>'; return; }
+  box.innerHTML = rows.map((q) => `
+    <div class="mm-q" data-id="${q.id}" style="border:1px solid var(--border,#e5e7eb);border-radius:10px;padding:12px;margin-bottom:10px;${q.hidden ? 'opacity:.55' : ''}">
+      <div style="font-size:12px;color:var(--text-faint)">${mmEsc(q.productName)}${q.article ? ' · арт. ' + mmEsc(q.article) : ''} · ${new Date(q.createdAt).toLocaleString('ru-RU')} · ${mmEsc(q.authorName || 'Имя скрыто')}${q.hidden ? ' · скрыт' : ''}</div>
+      <div style="margin:6px 0;font-weight:600">${mmEsc(q.text)}</div>
+      <textarea rows="3" style="width:100%;box-sizing:border-box" placeholder="Ответ My Market Manager">${mmEsc(q.answer || '')}</textarea>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:center">
+        <button class="btn" data-a="save">Сохранить ответ</button>
+        <button class="btn btn--ghost" data-a="ai">Ответить ИИ заново</button>
+        <button class="btn btn--ghost" data-a="hide">${q.hidden ? 'Показать' : 'Скрыть'}</button>
+        <button class="btn btn--ghost" data-a="del" style="color:#DC2626">Удалить</button>
+        <span style="font-size:12px;color:var(--text-faint)">${q.answer ? (q.answeredBy === 'admin' ? 'ответ ваш' : 'ответ ИИ') : 'без ответа'}</span>
+      </div>
+    </div>`).join('');
+  box.querySelectorAll('.mm-q').forEach((el) => {
+    const id = el.dataset.id;
+    const q = rows.find((r) => r.id === id);
+    el.querySelectorAll('button[data-a]').forEach((btn) => btn.addEventListener('click', async () => {
+      const a = btn.dataset.a;
+      btn.disabled = true;
+      try {
+        if (a === 'save') await api(`/shop-admin/questions/${id}`, { method: 'PATCH', body: JSON.stringify({ answer: el.querySelector('textarea').value }) });
+        if (a === 'ai') await api(`/shop-admin/questions/${id}/regenerate`, { method: 'POST' });
+        if (a === 'hide') await api(`/shop-admin/questions/${id}`, { method: 'PATCH', body: JSON.stringify({ hidden: !q.hidden }) });
+        if (a === 'del') { if (!confirm('Удалить вопрос насовсем?')) return; await api(`/shop-admin/questions/${id}`, { method: 'DELETE' }); }
+        await mmLoadQuestions();
+      } catch (e) { alert(e.message); } finally { btn.disabled = false; }
+    }));
+  });
+}
+async function mmLoadShopReviews() {
+  const box = document.getElementById('mmShopReviewsList');
+  if (!box) return;
+  const byReports = document.getElementById('mmReviewsByReports')?.checked;
+  let rows = [];
+  try { rows = await api('/shop-admin/shop-reviews' + (byReports ? '?sort=reports' : '')); } catch (e) { box.innerHTML = `<p style="color:#DC2626">${mmEsc(e.message)}</p>`; return; }
+  if (!rows.length) { box.innerHTML = '<p style="color:var(--text-faint)">Отзывов пока нет</p>'; return; }
+  box.innerHTML = rows.map((r) => `
+    <div data-id="${r.id}" style="border:1px solid var(--border,#e5e7eb);border-radius:10px;padding:12px;margin-bottom:10px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <b>${'★'.repeat(r.rating)}${'☆'.repeat(5 - r.rating)}</b>
+        <span>${mmEsc(r.name)}</span>
+        <span style="font-size:12px;color:var(--text-faint)">${mmEsc(r.productName)} · ${new Date(r.date).toLocaleDateString('ru-RU')}</span>
+        <span style="margin-left:auto;font-size:12px;${r.reports ? 'color:#DC2626;font-weight:700' : 'color:var(--text-faint)'}">жалоб: ${r.reports}</span>
+      </div>
+      <div style="margin:6px 0;white-space:pre-line">${mmEsc(r.text || '')}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">${(r.photos || []).map((u) => `<a href="${mmEsc(u)}" target="_blank" rel="noopener"><img src="${mmEsc(u)}" style="width:56px;height:56px;object-fit:cover;border-radius:6px"></a>`).join('')}${r.video ? `<a href="${mmEsc(r.video)}" target="_blank" rel="noopener">▶ видео</a>` : ''}</div>
+      <button class="btn btn--ghost" data-a="del" style="color:#DC2626;margin-top:6px">Удалить отзыв</button>
+    </div>`).join('');
+  box.querySelectorAll('button[data-a="del"]').forEach((btn) => btn.addEventListener('click', async () => {
+    if (!confirm('Удалить отзыв насовсем?')) return;
+    const id = btn.closest('[data-id]').dataset.id;
+    try { await api(`/shop-admin/shop-reviews/${id}`, { method: 'DELETE' }); await mmLoadShopReviews(); } catch (e) { alert(e.message); }
+  }));
+}
+
 async function loadReviewsPage() {
   wireReviewsButtonOnce();
+  mmWireQaOnce();
+  mmLoadQuestions();
+  mmLoadShopReviews();
   const reviews = await api('/reviews');
   const tbody = document.querySelector('#reviewsTable tbody');
   if (!reviews.length) {
