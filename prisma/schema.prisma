@@ -543,8 +543,38 @@ model ShopReview {
   tags        String?  // чипы через запятую, как прислало приложение
   photos      String?  // JSON-массив https-URL с нашего Vercel Blob, до 5 штук; null у старых отзывов
   video       String?  // https-URL видео отзыва (до 60 с) с нашего Blob; null — без видео
+  reports     Int      @default(0) // сколько раз покупатели пожаловались — видно в админке
 
   @@index([sku])
+}
+
+// Лайк «полезный отзыв» — один на покупателя (телефон) и отзыв.
+model ShopReviewLike {
+  id        String   @id @default(cuid())
+  reviewId  String
+  phone     String
+  createdAt DateTime @default(now())
+
+  @@unique([reviewId, phone])
+  @@index([reviewId])
+}
+
+// Вопрос покупателя о товаре (раздел «Вопросы», как у Озона). Отвечает
+// «My Market Manager» — ИИ по данным товара; админ может поправить ответ.
+model ShopQuestion {
+  id          String    @id @default(cuid())
+  sku         String    // Product.sku (канонический)
+  authorPhone String?   // "7XXXXXXXXXX", наружу не отдаётся
+  authorName  String?
+  text        String
+  createdAt   DateTime  @default(now())
+  answer      String?
+  answeredAt  DateTime?
+  answeredBy  String?   // "ai" | "admin"
+  hidden      Boolean   @default(false)
+
+  @@index([sku, createdAt])
+  @@index([authorPhone, createdAt])
 }
 
 // Баннер (слайд карусели) на главной приложения My Market — 4 фиксированных
