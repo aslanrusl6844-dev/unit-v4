@@ -17,6 +17,7 @@ import {
 import { uploadPublicFile } from '../services/mediaStorage.service';
 import { creatorPage, listCreators } from '../services/liveCreators.service';
 import { agoraMonthUsage, agoraUsageConfigured } from '../services/agoraUsage.service';
+import { ensureCloudflareInput } from '../services/cloudflareLive.service';
 import { chooseProvider, providerStatus, recordStreamBeat, setProviderConfig } from '../services/liveProvider.service';
 
 /**
@@ -208,9 +209,15 @@ liveRouter.get('/streams/:id', async (req, res) => {
       dto.liked = !!lk;
       dto.following = !!fl;
     }
-    const join = dto.status === 'live' && agoraConfigured()
-      ? { appId: AGORA_APP_ID, channel: s.channel, token: agoraToken(s.channel, 'audience') }
-      : null;
+    let join: any = null;
+    if (dto.status === 'live') {
+      if ((s as any).provider === 'cloudflare') {
+        // Эфир через Cloudflare: зритель смотрит по WebRTC (WHEP).
+        if ((s as any).cfWhepUrl) join = { provider: 'cloudflare', whepUrl: (s as any).cfWhepUrl, appId: '', channel: s.channel, token: '' };
+      } else if (agoraConfigured()) {
+        join = { provider: 'agora', appId: AGORA_APP_ID, channel: s.channel, token: agoraToken(s.channel, 'audience') };
+      }
+    }
     res.json({ ...dto, join });
   } catch (err) {
     logger.error({ err }, '[Live] GET stream упал');
@@ -623,12 +630,12 @@ liveRouter.post('/creator/streams/schedule', async (req, res) => {
 liveRouter.post('/creator/streams/start', async (req, res) => {
   const creator = await activeCreatorByPhone(phoneOf(req.body?.phone) ?? '');
   if (!creator) return res.status(403).json({ error: 'Только для креаторов' });
-  if (!agoraConfigured()) return res.status(503).json({ error: 'Эфиры ещё не настроены (нет ключа Agora)' });
   try {
     await closeStaleStreams();
     const now = new Date();
     // Площадка видео: бесплатные минуты Agora, потом Cloudflare (liveProvider.service). Эфир, который уже идёт, свою не меняет.
     const choice = await chooseProvider(now);
+    if (choice.provider === 'agora' && !agoraConfigured()) return res.status(503).json({ error: 'Эфиры ещё не настроены (нет ключа Agora)' });
     let s: any;
     let wasLive = false;
     if (req.body?.streamId) {
@@ -655,11 +662,17 @@ liveRouter.post('/creator/streams/start', async (req, res) => {
         data: { creatorId: creator.id, title: parsed.data.title, channel: newChannel(), status: 'live', skus: JSON.stringify(cleanSkus(parsed.data.skus)), startedAt: now, lastBeatAt: now, provider: choice.provider },
       });
     }
+    if (s.provider === 'cloudflare') {
+      // Cloudflare: адрес для отправки видео (WHIP); запись Cloudflare делает сам.
+      const input = await ensureCloudflareInput(s);
+      if (!wasLive) waitUntil(notifyFollowers(s, creator.name).catch(() => 0));
+      return res.json({ ...streamDto(s, creator.name), provider: 'cloudflare', join: { provider: 'cloudflare', whipUrl: input.whipUrl, appId: '', channel: s.channel, token: '' } });
+    }
     // Запись повтора — в фоне, чтобы не задерживать старт эфира.
     if (s.status === 'live' && s.recState !== 'recording') waitUntil(startRecording(s).catch(() => undefined));
     // 🔔 Подписчикам креатора — пуш «эфир начался» (только при настоящем старте, не при повторном входе).
     if (!wasLive) waitUntil(notifyFollowers(s, creator.name).catch(() => 0));
-    res.json({ ...streamDto(s, creator.name), provider: s.provider ?? 'agora', join: { appId: AGORA_APP_ID, channel: s.channel, token: agoraToken(s.channel, 'host') } });
+    res.json({ ...streamDto(s, creator.name), provider: s.provider ?? 'agora', join: { provider: 'agora', appId: AGORA_APP_ID, channel: s.channel, token: agoraToken(s.channel, 'host') } });
   } catch (err) {
     logger.error({ err }, '[Live] start упал');
     res.status(500).json({ error: 'Не удалось начать эфир' });
