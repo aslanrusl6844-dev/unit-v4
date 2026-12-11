@@ -1349,6 +1349,11 @@ model LiveStream {
   likes         Int       @default(0) // ♥ эфира/повтора
   views         Int       @default(0) // открытия повтора
   provider      String    @default("agora") // площадка видео эфира: agora | cloudflare (выбирается при старте)
+  // Cloudflare Stream Live: вход эфира (WHIP — ведущий, WHEP — зрители) и запись-повтор.
+  cfInputId     String?
+  cfWhipUrl     String?
+  cfWhepUrl     String?
+  cfVideoId     String?
   createdAt    DateTime  @default(now())
 
   @@index([status])

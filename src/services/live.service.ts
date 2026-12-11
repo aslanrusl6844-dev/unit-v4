@@ -199,7 +199,13 @@ export async function startRecording(stream: { id: string; channel: string }): P
 }
 
 /** Остановить запись (если шла). Файлы Agora догружает в R2 сама; ссылку найдём по папке. */
-export async function stopRecording(stream: { id: string; channel: string; recResourceId?: string | null; recSid?: string | null; recState?: string | null }): Promise<void> {
+export async function stopRecording(stream: { id: string; channel: string; recResourceId?: string | null; recSid?: string | null; recState?: string | null; provider?: string | null }): Promise<void> {
+  // Cloudflare пишет эфир сам — ждём готовую запись в фоне.
+  if (stream.provider === 'cloudflare') {
+    const { attachCloudflareReplay } = await import('./cloudflareLive.service');
+    void attachCloudflareReplay(stream.id).catch(() => false);
+    return;
+  }
   if (stream.recState !== 'recording' || !stream.recResourceId || !stream.recSid || !recordingConfigured()) return;
   try {
     const r = await agoraRest(`/resourceid/${stream.recResourceId}/sid/${stream.recSid}/mode/mix/stop`, {
@@ -354,6 +360,13 @@ export function topBySales(
 
 /** Удалить повтор: файлы записи в R2 и ссылку в приложении. recState 'deleted' — поиск повторов не вернёт её. */
 export async function deleteReplay(streamId: string): Promise<number> {
+  const cfStream: any = await prisma.liveStream.findUnique({ where: { id: streamId } });
+  if (cfStream?.cfVideoId) {
+    const { deleteCloudflareVideo } = await import('./cloudflareLive.service');
+    await deleteCloudflareVideo(cfStream.cfVideoId);
+    await prisma.liveStream.update({ where: { id: streamId }, data: { replayUrl: null, recState: 'deleted', replayUntil: null, cfVideoId: null } });
+    return 1;
+  }
   const removed = await r2DeletePrefix(replayPrefix(streamId).join('/') + '/');
   await prisma.liveStream.update({ where: { id: streamId }, data: { replayUrl: null, recState: 'deleted', replayUntil: null } });
   return removed;
