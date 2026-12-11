@@ -142,3 +142,15 @@ describe('Лайки и жалобы на отзывы', () => {
     assert.equal(reviews[0].reports, 1);
   });
 });
+
+describe('Контакты магазина', () => {
+  test('/contact отдаёт телефон и WhatsApp (по умолчанию тот же)', async () => {
+    process.env.SHOP_CONTACT_PHONE = '+7 777 276-18-13';
+    delete process.env.SHOP_CONTACT_WHATSAPP;
+    const r = await call('GET', '/api/shop/contact');
+    assert.deepEqual(r.json, { phone: '77772761813', whatsapp: '77772761813' });
+    delete process.env.SHOP_CONTACT_PHONE;
+    const empty = await call('GET', '/api/shop/contact');
+    assert.deepEqual(empty.json, { phone: null, whatsapp: null });
+  });
+});
