@@ -696,6 +696,12 @@ liveRouter.post('/creator/streams/:id/beat', async (req, res) => {
 liveRouter.post('/creator/streams/:id/stop', async (req, res) => {
   const creator = await activeCreatorByPhone(phoneOf(req.body?.phone) ?? '');
   if (!creator) return res.status(403).json({ error: 'Только для креаторов' });
+  // Последний отрезок эфира (после последнего «пульса») тоже идёт в счётчик минут.
+  const before: any = await prisma.liveStream.findUnique({ where: { id: req.params.id } });
+  if (before && before.creatorId === creator.id && before.status === 'live') {
+    const viewers = await viewersOf(before.channel).catch(() => 0);
+    await recordStreamBeat(before, 1 + viewers + (before.recState === 'recording' ? 1 : 0), new Date()).catch(() => 0);
+  }
   const r = await prisma.liveStream.updateMany({ where: { id: req.params.id, creatorId: creator.id, status: { in: ['live', 'scheduled'] } }, data: { status: 'ended', endedAt: new Date() } });
   const s = await prisma.liveStream.findUnique({ where: { id: req.params.id } });
   if (s) await stopRecording(s);
