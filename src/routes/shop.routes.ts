@@ -885,6 +885,15 @@ shopRouter.post('/reviews', async (req, res) => {
   }
 });
 
+/** Контакты магазина для «Связаться с нами» — задаются в админке (Настройки → Ключи сервисов). */
+shopRouter.get('/contact', (_req, res) => {
+  const digits = (v?: string) => String(v ?? '').replace(/\D/g, '');
+  const phone = digits(process.env.SHOP_CONTACT_PHONE);
+  const whatsapp = digits(process.env.SHOP_CONTACT_WHATSAPP) || phone;
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ phone: phone || null, whatsapp: whatsapp || null });
+});
+
 /** «Полезный отзыв»: лайк/снять лайк. Один на телефон. */
 shopRouter.post('/reviews/:id/like', async (req, res) => {
   const phone = normalizePhone(String(req.body?.phone ?? ''));

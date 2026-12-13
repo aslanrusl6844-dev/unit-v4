@@ -15,6 +15,8 @@ export const SERVICE_KEYS = [
   { name: 'WHATSAPP_APP_SECRET', label: 'WhatsApp — секрет приложения Meta (My Market Login)', hint: 'developers.facebook.com → My Market Login → Настройки → Основное → Секрет приложения' },
   { name: 'WHATSAPP_TOKEN', label: 'WhatsApp — постоянный токен (ответ «Вы вошли», коды входа)', hint: 'business.facebook.com → Настройки → Системные пользователи → Создать токен' },
   { name: 'WHATSAPP_OTP_DAILY_LIMIT', label: 'WhatsApp — лимит кодов входа в сутки (защита от трат)', hint: 'число, по умолчанию 200; 0 — коды в WhatsApp выключены' },
+  { name: 'SHOP_CONTACT_PHONE', label: 'My Market — телефон «Связаться с нами» (кнопка «Позвонить» в приложении)', hint: 'цифрами, например 77772761813' },
+  { name: 'SHOP_CONTACT_WHATSAPP', label: 'My Market — WhatsApp «Связаться с нами» (кнопка «Написать в WhatsApp»)', hint: 'цифрами, например 77772761813; пусто — тот же, что телефон' },
   { name: 'CLOUDFLARE_STREAM_TOKEN', label: 'Cloudflare Stream — эфиры, когда закончатся бесплатные минуты Agora', hint: 'dash.cloudflare.com → Мой профиль → API-токены → Создать токен с правом Stream: Edit' },
   { name: 'LIVE_ALERT_PHONE', label: 'Эфиры — телефон для пуша «бесплатные минуты заканчиваются»', hint: 'цифрами, по умолчанию 77772761813' },
   { name: 'FRIEND_OZON_KEY', label: 'Ozon друга — Озон-бот (кнопка «🏪 Магазин»)', hint: 'Client-Id:Api-Key из кабинета Ozon Seller друга, через двоеточие', test: true },
