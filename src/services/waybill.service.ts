@@ -1,6 +1,7 @@
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import path from 'path';
+import { dgisRouteUrl } from './dgis.service';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const bwipjs = require('bwip-js');
 
@@ -36,6 +37,9 @@ export interface WaybillOrderInput {
   entrance: string | null;
   floor: string | null;
   intercom: string | null;
+  /** Точка 2ГИС (подъезд): QR ведёт маршрутом прямо к ней. */
+  lat?: number | null;
+  lng?: number | null;
   items: WaybillOrderItem[];
 }
 
@@ -174,9 +178,8 @@ export async function generateWaybillPdf(order: WaybillOrderInput): Promise<Buff
     y = doc.y + 1;
   }
 
-  // QR на Яндекс.Карты — справа от текста адреса, выровнен по верху блока.
-  const addressForMap = `${order.city} ${order.street} ${order.house}${order.apartment ? ' ' + order.apartment : ''}`;
-  const mapsUrl = `https://yandex.kz/maps/?text=${encodeURIComponent(addressForMap)}`;
+  // QR на маршрут в 2ГИС (к точке подъезда; без точки — поиск по адресу) — справа от адреса.
+  const mapsUrl = dgisRouteUrl({ lat: order.lat, lng: order.lng, city: order.city, street: order.street, house: order.house });
   const qrDataUrl = await QRCode.toDataURL(mapsUrl, { margin: 0, width: 300 });
   const qrBuffer = Buffer.from(qrDataUrl.split(',')[1], 'base64');
   doc.image(qrBuffer, width - margin - qrSize, addrTop, { width: qrSize, height: qrSize });
