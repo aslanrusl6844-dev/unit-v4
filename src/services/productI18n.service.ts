@@ -19,6 +19,42 @@ const LANG_NAMES: Record<I18nLang, string> = {
 export interface ProductText { name?: string; description?: string }
 export type ProductI18n = Partial<Record<I18nLang, ProductText>>;
 
+const CJK = /[\u3400-\u9fff\uf900-\ufaff]/;
+const HANGUL = /[\u1100-\u11ff\u3130-\u318f\uac00-\ud7af]/;
+const CYR = /[\u0400-\u04ff]/;
+const LAT = /[A-Za-z\u00c0-\u024f]/;
+
+/**
+ * Перевод написан «своим» письмом языка? ИИ на больших пачках иногда путает языки
+ * («Ұзын袖 кофталар», «Tolstovkalar ve худи») — такие переводы не сохраняем.
+ */
+export function scriptOk(lang: I18nLang, source: string, text: string): boolean {
+  const srcCyr = CYR.test(source);
+  const srcLat = LAT.test(source);
+  switch (lang) {
+    case 'kk': case 'ky':
+      return !CJK.test(text) && !HANGUL.test(text) && (srcLat || !LAT.test(text));
+    case 'en': case 'uz': case 'tr':
+      return !CJK.test(text) && !HANGUL.test(text) && !CYR.test(text);
+    case 'zh':
+      return !HANGUL.test(text) && !CYR.test(text) && (!srcCyr || CJK.test(text));
+    case 'ko':
+      return !CJK.test(text) && !CYR.test(text) && (!srcCyr || HANGUL.test(text));
+  }
+}
+
+/** Есть ли в сохранённом переводе строки «чужим» письмом. */
+export function hasBadScript(source: Record<string, string>, i18n: any): boolean {
+  if (!i18n || typeof i18n !== 'object') return false;
+  for (const lang of I18N_LANGS) {
+    const v = i18n[lang];
+    if (!v) continue;
+    if (typeof v === 'string') { if (!scriptOk(lang, source.text ?? '', v)) return true; continue; }
+    for (const k of Object.keys(source)) if (typeof v[k] === 'string' && !scriptOk(lang, source[k], v[k])) return true;
+  }
+  return false;
+}
+
 /** Отпечаток русского текста: изменился — переводим заново. */
 export function sourceHash(name: string, description?: string | null): string {
   return createHash('sha1').update(`${name}\u0000${description ?? ''}`).digest('hex').slice(0, 16);
@@ -30,6 +66,8 @@ function systemPrompt(): string {
     I18N_LANGS.map((l) => `${l} — ${LANG_NAMES[l]}`).join('; ') + '.',
     'Правила: бренды, модели, артикулы, размеры, числа и единицы не переводи и не меняй. Пиши естественно, как в магазине.',
     'Сохраняй переносы строк описания. Ничего не добавляй от себя.',
+    'Каждый язык пиши только своим письмом и не смешивай языки: kk и ky — только кириллица (без латиницы и иероглифов),',
+    'uz — только латиница, en и tr — латиница, zh — иероглифы, ko — хангыль. Русские слова в переводе не оставляй.',
     'Ответ — только JSON без пояснений: {"<код языка>": {"<ключ>": "<перевод>"}} с теми же ключами, что во входе.',
   ].join('\n');
 }
@@ -67,7 +105,7 @@ export async function translateTexts(texts: Record<string, string>, fetchImpl: t
       const clean: Record<string, string> = {};
       for (const k of Object.keys(texts)) {
         const v = block[k];
-        if (typeof v === 'string' && v.trim()) clean[k] = v.trim().slice(0, 6000);
+        if (typeof v === 'string' && v.trim() && scriptOk(lang, texts[k], v)) clean[k] = v.trim().slice(0, 6000);
       }
       out[lang] = clean;
     }
@@ -85,6 +123,7 @@ export function mergeProductI18n(prev: ProductI18n | null | undefined, auto: Par
     if (manual.includes(lang)) continue;
     const t = auto[lang];
     if (!t) continue;
+    if (!t.name && !t.description) { delete next[lang]; continue; }
     next[lang] = { ...(t.name ? { name: t.name } : {}), ...(t.description ? { description: t.description } : {}) };
   }
   return next;
@@ -99,7 +138,8 @@ let running = false;
 export async function translatePendingProducts(where: any, limit = 15): Promise<{ done: number; left: number }> {
   if (!process.env.ANTHROPIC_API_KEY) return { done: 0, left: 0 };
   const rows: any[] = await prisma.product.findMany({ where, select: { id: true, name: true, description: true, i18n: true, i18nHash: true, i18nManual: true } });
-  const pending = rows.filter((p) => p.i18nHash !== sourceHash(p.name, p.description));
+  const pending = rows.filter((p) => p.i18nHash !== sourceHash(p.name, p.description)
+    || hasBadScript({ name: p.name, ...(p.description ? { description: String(p.description).slice(0, 3000) } : {}) }, p.i18n));
   let done = 0;
   for (const p of pending.slice(0, limit)) {
     const texts: Record<string, string> = { name: p.name };
@@ -118,23 +158,40 @@ export async function translateCatalogLabels(labels: string[]): Promise<number> 
   if (!process.env.ANTHROPIC_API_KEY) return 0;
   const uniq = Array.from(new Set(labels.map((l) => String(l ?? '').trim()).filter(Boolean)));
   if (!uniq.length) return 0;
-  const have = await prisma.catalogText.findMany({ where: { source: { in: uniq } }, select: { source: true } });
-  const known = new Set(have.map((h: any) => h.source));
-  const missing = uniq.filter((l) => !known.has(l));
+  const have: any[] = await prisma.catalogText.findMany({ where: { source: { in: uniq } }, select: { source: true, i18n: true, manual: true } });
+  const known = new Map(have.map((h) => [h.source, h]));
+  // Новых нет в словаре; старые переводим заново, если там смешались языки (кроме ручных правок).
+  const missing = uniq.filter((l) => {
+    const h = known.get(l);
+    return !h || (!h.manual && hasBadScript({ text: l }, h.i18n));
+  });
+  const save = async (label: string, per: Record<string, string>) => {
+    await prisma.catalogText.upsert({ where: { source: label }, create: { source: label, i18n: per }, update: { i18n: per } });
+  };
   let saved = 0;
-  for (let i = 0; i < missing.length; i += 40) {
-    const chunk = missing.slice(i, i + 40);
+  const retry: string[] = [];
+  // Небольшими пачками: на больших ИИ путает языки.
+  for (let i = 0; i < missing.length; i += 12) {
+    const chunk = missing.slice(i, i + 12);
     const texts: Record<string, string> = {};
     chunk.forEach((l, idx) => { texts[`t${idx}`] = l; });
     const auto = await translateTexts(texts);
-    if (!auto) break;
+    if (!auto) return saved;
     for (let idx = 0; idx < chunk.length; idx++) {
       const per: Record<string, string> = {};
       for (const lang of I18N_LANGS) { const v = auto[lang]?.[`t${idx}`]; if (v) per[lang] = v; }
-      if (!Object.keys(per).length) continue;
-      await prisma.catalogText.upsert({ where: { source: chunk[idx] }, create: { source: chunk[idx], i18n: per }, update: { i18n: per } });
-      saved++;
+      if (Object.keys(per).length === I18N_LANGS.length) { await save(chunk[idx], per); saved++; } else retry.push(chunk[idx]);
     }
+  }
+  // Что не получилось целиком — по одной подписи; сохраняем все годные языки.
+  for (const label of retry) {
+    const auto = await translateTexts({ t0: label });
+    if (!auto) break;
+    const per: Record<string, string> = {};
+    for (const lang of I18N_LANGS) { const v = auto[lang]?.t0; if (v) per[lang] = v; }
+    if (!Object.keys(per).length) continue;
+    await save(label, per);
+    saved++;
   }
   return saved;
 }

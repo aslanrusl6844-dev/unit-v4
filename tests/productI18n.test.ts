@@ -40,3 +40,27 @@ test('ручная правка языка не перезаписывается
   assert.deepEqual(next.en, { name: 'New' });
   assert.deepEqual(next.zh, { name: '鞋' });
 });
+
+test('перевод «чужим» письмом не принимается', () => {
+  assert.equal(svc.scriptOk('kk', 'Лонгсливы', 'Ұзын袖 кофталар'), false);
+  assert.equal(svc.scriptOk('kk', 'Толстовки, свитшоты и худи', 'Tolstovkalar, svitşotalar ve худи'), false);
+  assert.equal(svc.scriptOk('kk', 'Лонгсливы', 'Ұзын жеңді кофталар'), true);
+  assert.equal(svc.scriptOk('kk', 'Кроссовки Nike', 'Nike кроссовкалары'), true);
+  assert.equal(svc.scriptOk('uz', 'Толстовки', 'Tolstovkalar va xudi'), true);
+  assert.equal(svc.scriptOk('en', 'Толстовки', 'Hoodies и свитшоты'), false);
+  assert.equal(svc.scriptOk('zh', 'Юбки', '裙子'), true);
+  assert.equal(svc.scriptOk('zh', 'Юбки', 'Skirts'), false);
+  assert.equal(svc.scriptOk('zh', 'iPhone 15', 'iPhone 15'), true);
+  assert.equal(svc.scriptOk('ko', 'Юбки', '치마'), true);
+  assert.equal(svc.hasBadScript({ text: 'Лонгсливы' }, { kk: 'Ұзын袖 кофталар', en: 'Longsleeves' }), true);
+  assert.equal(svc.hasBadScript({ name: 'Юбка' }, { kk: { name: 'Юбка' }, zh: { name: '裙子' } }), false);
+});
+
+test('ответ ИИ со смешанными языками: плохие строки отбрасываются', async () => {
+  process.env.ANTHROPIC_API_KEY = 'k';
+  const fake = (async () => ({ ok: true, json: async () => ({ content: [{ type: 'text', text: '{"kk":{"t0":"Ұзын袖 кофталар","t1":"Юбкалар"},"zh":{"t0":"长袖","t1":"Skirts"}}' }] }) })) as any;
+  const r = await svc.translateTexts({ t0: 'Лонгсливы', t1: 'Юбки' }, fake);
+  delete process.env.ANTHROPIC_API_KEY;
+  assert.deepEqual(r.kk, { t1: 'Юбкалар' });
+  assert.deepEqual(r.zh, { t0: '长袖' });
+});
