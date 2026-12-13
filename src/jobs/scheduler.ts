@@ -12,6 +12,18 @@ import { runRepricingCycle } from '../services/repricer.service';
  * статусов/комиссий по уже созданным заказам.
  */
 export function startScheduler() {
+  // Автоперевод витрины My Market (товары и каталог) на языки приложения — каждые 10 минут, порциями.
+  cron.schedule('*/10 * * * *', async () => {
+    try {
+      const { runI18nPass } = await import('../services/productI18n.service');
+      const { SHOP_VISIBLE_WHERE } = await import('../routes/shop.routes');
+      const { SHOP_CATEGORIES } = await import('../config/shopCategories');
+      await runI18nPass(SHOP_VISIBLE_WHERE, [...SHOP_CATEGORIES]);
+    } catch (err) {
+      logger.error({ err }, '[i18n] фоновый перевод упал');
+    }
+  });
+
   if (!cron.validate(env.sync.cron)) {
     logger.error(`Некорректное cron-выражение SYNC_CRON: ${env.sync.cron}`);
     return;

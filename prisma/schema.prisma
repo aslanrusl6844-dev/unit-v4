@@ -272,6 +272,11 @@ model Product {
   sellerId    String?  // продавец маркетплейса (Creator.id, kind=seller); пусто — товар My Market
 
   @@index([sellerId])
+  // Автоперевод витрины: { kk: {name, description}, en: {...}, ... }; i18nHash — отпечаток русского текста,
+  // i18nManual — языки, поправленные вручную в админке (автоперевод их не трогает).
+  i18n          Json?
+  i18nHash      String?
+  i18nManual    Json?
 }
 
 // История изменений цены автоботом — чтобы видеть, что и когда происходило.
@@ -1558,5 +1563,13 @@ model OzonCardChange {
 model OzonBotChatState {
   chatId    String   @id
   store     String   @default("own")
+  updatedAt DateTime @updatedAt
+}
+
+// Перевод подписей каталога (разделы, подкатегории, типы) на языки приложения.
+model CatalogText {
+  source    String   @id // русская подпись
+  i18n      Json     // { kk: "…", en: "…", ... }
+  manual    Boolean  @default(false)
   updatedAt DateTime @updatedAt
 }

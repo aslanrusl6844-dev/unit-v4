@@ -628,6 +628,7 @@
           <button data-tab="couriers">Курьеры и креаторы</button>
           <button data-tab="finance">Финансы</button>
           <button data-tab="upload">Загрузка Excel</button>
+          <button data-tab="i18n">Переводы</button>
         </div>
 
         <!-- ---- Главная ---- -->
@@ -1477,6 +1478,27 @@
                 <tbody></tbody>
               </table>
             </div>
+          </div>
+        </div>
+
+        <!-- ---- Переводы витрины ---- -->
+        <div id="mymarketI18nTab" hidden>
+          <div class="panel">
+            <div class="panel__head"><h2>Переводы товаров и каталога</h2><button class="btn" id="mmI18nRunBtn">Перевести сейчас</button></div>
+            <p class="panel__hint">Название и описание товаров, разделы и подкатегории каталога ИИ переводит сам на 7 языков (казахский, английский, китайский, корейский, узбекский, кыргызский, турецкий) — каждые 10 минут по порции. Новый товар или изменённое описание переводится заново. Ручная правка ниже не перезаписывается.</p>
+            <div id="mmI18nStatus"></div>
+          </div>
+          <div class="panel">
+            <div class="panel__head"><h2>Поправить перевод товара</h2></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <input id="mmI18nSku" placeholder="Артикул товара (7 цифр)" style="width:200px">
+              <select id="mmI18nLang">
+                <option value="kk">Қазақша</option><option value="en">English</option><option value="zh">中文</option><option value="ko">한국어</option>
+                <option value="uz">O‘zbek</option><option value="ky">Кыргызча</option><option value="tr">Türkçe</option>
+              </select>
+              <button class="btn btn--ghost" id="mmI18nLoadBtn">Открыть</button>
+            </div>
+            <div id="mmI18nEditor" style="margin-top:10px"></div>
           </div>
         </div>
 

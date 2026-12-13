@@ -2424,7 +2424,7 @@ let myMarketProductsCache = [];
 let myMarketChartInstance = null;
 let myMarketEditingProductId = null;
 
-const MY_MARKET_TABS = ['home', 'products', 'catalog', 'showcases', 'prices', 'wow', 'orders', 'returns', 'analytics', 'couriers', 'finance', 'upload'];
+const MY_MARKET_TABS = ['home', 'products', 'catalog', 'showcases', 'prices', 'wow', 'orders', 'returns', 'analytics', 'couriers', 'finance', 'upload', 'i18n'];
 
 function wireMyMarketTabsOnce() {
   if (myMarketTabWired) return;
@@ -2764,6 +2764,58 @@ function switchMyMarketTab(tab) {
     else { loadMyMarketCouriers(); loadMyMarketCourierApplications(); }
   }
   if (tab === 'finance') loadMyMarketFinance();
+  if (tab === 'i18n') mmLoadI18n();
+}
+
+// ---- Переводы витрины (товары и каталог) ----
+let mmI18nWired = false;
+let mmI18nCurrent = null;
+async function mmLoadI18n() {
+  if (!mmI18nWired) {
+    mmI18nWired = true;
+    document.getElementById('mmI18nRunBtn').addEventListener('click', async (e) => {
+      const b = e.target; b.disabled = true; b.textContent = 'Переводим…';
+      try { const r = await api('/shop-admin/i18n/run', { method: 'POST' }); alert(`Переведено товаров: ${r.products}, подписей каталога: ${r.labels}. Осталось: ${r.left >= 0 ? r.left : '—'}`); }
+      catch (err) { alert(err.message); }
+      finally { b.disabled = false; b.textContent = 'Перевести сейчас'; mmLoadI18n(); }
+    });
+    document.getElementById('mmI18nLoadBtn').addEventListener('click', mmOpenI18nProduct);
+    document.getElementById('mmI18nLang').addEventListener('change', () => { if (mmI18nCurrent) mmRenderI18nEditor(); });
+  }
+  const box = document.getElementById('mmI18nStatus');
+  try {
+    const s = await api('/shop-admin/i18n/status');
+    box.innerHTML = `<b>${s.translated}</b> из <b>${s.total}</b> товаров переведены · ждут: ${s.pending} · подписей каталога: ${s.labels}` + (s.aiReady ? '' : ' · <span style="color:#DC2626">нет ключа ИИ (ANTHROPIC_API_KEY)</span>');
+  } catch (err) { box.textContent = err.message; }
+}
+async function mmOpenI18nProduct() {
+  const sku = document.getElementById('mmI18nSku').value.trim();
+  if (!sku) return;
+  try { mmI18nCurrent = await api(`/shop-admin/products/${encodeURIComponent(sku)}/i18n`); mmRenderI18nEditor(); }
+  catch (err) { document.getElementById('mmI18nEditor').innerHTML = `<p style="color:#DC2626">${mmEsc(err.message)}</p>`; }
+}
+function mmRenderI18nEditor() {
+  const p = mmI18nCurrent; const lang = document.getElementById('mmI18nLang').value;
+  const t = (p.i18n || {})[lang] || {};
+  const manual = (p.manual || []).includes(lang);
+  document.getElementById('mmI18nEditor').innerHTML = `
+    <div style="font-size:12px;color:var(--text-faint)">По-русски: <b>${mmEsc(p.name)}</b></div>
+    <label style="display:block;margin-top:8px">Название<input id="mmI18nName" style="width:100%" value="${mmEsc(t.name || '')}"></label>
+    <label style="display:block;margin-top:8px">Описание<textarea id="mmI18nDesc" rows="6" style="width:100%">${mmEsc(t.description || '')}</textarea></label>
+    <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+      <button class="btn" id="mmI18nSave">Сохранить</button>
+      <button class="btn btn--ghost" id="mmI18nReset">Вернуть автоперевод</button>
+      <span style="font-size:12px;color:var(--text-faint)">${manual ? 'поправлено вручную' : (t.name ? 'автоперевод' : 'перевода ещё нет')}</span>
+    </div>`;
+  document.getElementById('mmI18nSave').onclick = async () => {
+    try { const r = await api(`/shop-admin/products/${encodeURIComponent(p.sku)}/i18n`, { method: 'PUT', body: JSON.stringify({ lang, name: document.getElementById('mmI18nName').value, description: document.getElementById('mmI18nDesc').value }) }); p.i18n = r.i18n; p.manual = r.manual; mmRenderI18nEditor(); }
+    catch (err) { alert(err.message); }
+  };
+  document.getElementById('mmI18nReset').onclick = async () => {
+    if (!confirm('Вернуть автоперевод? Ручная правка этого языка будет заменена при следующем переводе.')) return;
+    try { const r = await api(`/shop-admin/products/${encodeURIComponent(p.sku)}/i18n`, { method: 'PUT', body: JSON.stringify({ lang, reset: true }) }); p.manual = r.manual; mmRenderI18nEditor(); }
+    catch (err) { alert(err.message); }
+  };
 }
 
 // =====================================================================

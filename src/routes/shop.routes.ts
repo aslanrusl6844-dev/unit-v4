@@ -26,6 +26,7 @@ import { sendWaOtp, waOtpDailyLimit, waOtpLimit, waOtpReady } from '../services/
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { deliveryFeeFor, deliveryFeeOfOrder } from '../config/shopDelivery';
 import { fiscalizeOrder, ofdReceiptUrl, rekassaAuto } from '../services/rekassa.service';
+import { catalogDictionary } from '../services/productI18n.service';
 import { MANAGER_NAME, QUESTION_MAX, QUESTION_MIN, QUESTIONS_PER_HOUR, answerQuestionInBackground, questionToDto } from '../services/productQuestions.service';
 import {
   applyWowToItems, activeWowPercent, getWowSettings, getCurrentMembership, membershipSavings, effectiveStatus, wowPriceOf, pushToCustomer,
@@ -112,6 +113,8 @@ export function toShopProduct(p: any) {
     // задавались) — null, а не какая-либо часть sku.
     article: p.shopArticle ?? null,
     name: p.name,
+    // Переводы названия и описания (автоперевод + правки в админке): { kk: {name, description}, en: … }.
+    i18n: p.i18n ?? null,
     category: p.category,
     subcategory: p.subcategory,
     type: p.type,
@@ -882,6 +885,16 @@ shopRouter.post('/reviews', async (req, res) => {
   } catch (err: any) {
     logger.error({ err }, '[Shop API] POST /reviews упал');
     res.status(500).json({ error: 'Не удалось сохранить отзыв', details: String(err?.message ?? err) });
+  }
+});
+
+/** Переводы подписей каталога: { "Женская одежда": { kk: "…", en: "…" } }. */
+shopRouter.get('/i18n/catalog', async (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json(await catalogDictionary());
+  } catch (err: any) {
+    res.json({});
   }
 });
 

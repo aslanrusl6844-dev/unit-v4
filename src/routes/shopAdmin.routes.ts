@@ -251,6 +251,67 @@ shopAdminRouter.post('/reminders/test', async (req, res) => {
   }
 });
 
+// ===== Переводы витрины (товары и каталог) =====
+async function findShopProduct(key: string) {
+  return prisma.product.findFirst({ where: { OR: [{ sku: key }, { shopArticle: key }] } });
+}
+
+shopAdminRouter.get('/i18n/status', async (_req, res) => {
+  try {
+    const { sourceHash } = await import('../services/productI18n.service');
+    const { SHOP_VISIBLE_WHERE } = await import('./shop.routes');
+    const rows: any[] = await prisma.product.findMany({ where: SHOP_VISIBLE_WHERE, select: { name: true, description: true, i18nHash: true } });
+    const translated = rows.filter((p) => p.i18nHash === sourceHash(p.name, p.description)).length;
+    const labels = await prisma.catalogText.count();
+    res.json({ total: rows.length, translated, pending: rows.length - translated, labels, aiReady: !!process.env.ANTHROPIC_API_KEY });
+  } catch (err: any) {
+    res.status(500).json({ error: 'Не удалось получить статус переводов', details: String(err?.message ?? err) });
+  }
+});
+
+/** Перевести порцию прямо сейчас (не ждать фоновую задачу). */
+shopAdminRouter.post('/i18n/run', async (_req, res) => {
+  try {
+    const { runI18nPass } = await import('../services/productI18n.service');
+    const { SHOP_VISIBLE_WHERE } = await import('./shop.routes');
+    const { SHOP_CATEGORIES } = await import('../config/shopCategories');
+    res.json(await runI18nPass(SHOP_VISIBLE_WHERE, [...SHOP_CATEGORIES]));
+  } catch (err: any) {
+    res.status(500).json({ error: 'Не удалось перевести', details: String(err?.message ?? err) });
+  }
+});
+
+shopAdminRouter.get('/products/:sku/i18n', async (req, res) => {
+  const p: any = await findShopProduct(req.params.sku);
+  if (!p) return res.status(404).json({ error: 'Товар не найден' });
+  res.json({ sku: p.shopArticle ?? p.sku, name: p.name, description: p.description, i18n: p.i18n ?? {}, manual: Array.isArray(p.i18nManual) ? p.i18nManual : [] });
+});
+
+/** Правка перевода: {lang, name, description} — сохраняется как ручная; {lang, reset: true} — вернуть автоперевод. */
+shopAdminRouter.put('/products/:sku/i18n', async (req, res) => {
+  const { I18N_LANGS } = await import('../services/productI18n.service');
+  const lang = String(req.body?.lang ?? '');
+  if (!(I18N_LANGS as readonly string[]).includes(lang)) return res.status(400).json({ error: 'Неизвестный язык' });
+  const p: any = await findShopProduct(req.params.sku);
+  if (!p) return res.status(404).json({ error: 'Товар не найден' });
+  const i18n = { ...(p.i18n ?? {}) };
+  let manual: string[] = Array.isArray(p.i18nManual) ? [...p.i18nManual] : [];
+  const data: any = {};
+  if (req.body?.reset) {
+    manual = manual.filter((l) => l !== lang);
+    data.i18nHash = null; // фоновая задача переведёт заново
+  } else {
+    const name = String(req.body?.name ?? '').trim().slice(0, 300);
+    const description = String(req.body?.description ?? '').trim().slice(0, 6000);
+    i18n[lang] = { ...(name ? { name } : {}), ...(description ? { description } : {}) };
+    if (!manual.includes(lang)) manual.push(lang);
+  }
+  data.i18n = i18n;
+  data.i18nManual = manual;
+  await prisma.product.update({ where: { id: p.id }, data });
+  res.json({ ok: true, i18n, manual });
+});
+
 // ===== Вопросы покупателей (ответ My Market Manager) и отзывы приложения =====
 shopAdminRouter.get('/questions', async (req, res) => {
   try {
