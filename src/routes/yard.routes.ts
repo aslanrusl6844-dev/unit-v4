@@ -511,6 +511,9 @@ const orderAddressSchema = z.object({
   floor: z.string().trim().max(100).optional(),
   apartment: z.string().trim().max(100).optional(),
   intercom: z.string().trim().max(100).optional(),
+  // Точка на карте 2ГИС (подъезд) — для маршрута курьера.
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
 });
 
 /**
@@ -530,11 +533,12 @@ yardRouter.post('/yard/order-address', async (req, res) => {
     if (['done', 'no_payment', 'not_picked', 'out_of_stock'].includes(order.status)) {
       return res.status(409).json({ error: 'Заказ уже закрыт' });
     }
-    const data: Record<string, string | null> = {};
+    const data: Record<string, string | number | null> = {};
     for (const key of ['address', 'entrance', 'floor', 'apartment', 'intercom'] as const) {
       const v = cleanAddressPart(parsed.data[key]);
       if (v !== undefined) data[key] = v;
     }
+    if (parsed.data.lat !== undefined && parsed.data.lng !== undefined) { data.lat = parsed.data.lat; data.lng = parsed.data.lng; }
     if (Object.keys(data).length === 0) return res.status(400).json({ error: 'Нет полей адреса' });
     await prisma.yardOrder.update({ where: { id: order.id }, data });
     res.json({ ok: true });

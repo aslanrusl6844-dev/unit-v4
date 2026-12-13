@@ -419,6 +419,9 @@ model ShopOrder {
   entrance      String?
   floor         String?
   intercom      String?
+  // Точка адреса на карте 2ГИС (подъезд) — маршрут курьера и QR в накладной.
+  lat           Float?
+  lng           Float?
   comment       String?
 
   customerName  String

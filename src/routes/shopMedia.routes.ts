@@ -41,6 +41,8 @@ shopMediaRouter.get('/orders/:id/waybill', async (req, res) => {
       entrance: order.entrance,
       floor: order.floor,
       intercom: order.intercom,
+      lat: order.lat ?? null,
+      lng: order.lng ?? null,
       items,
     });
 

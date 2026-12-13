@@ -27,6 +27,7 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { deliveryFeeFor, deliveryFeeOfOrder } from '../config/shopDelivery';
 import { fiscalizeOrder, ofdReceiptUrl, rekassaAuto } from '../services/rekassa.service';
 import { catalogDictionary } from '../services/productI18n.service';
+import { ALMATY, dgisEnabled, mapPageHtml, reverseGeocode, suggestAddress } from '../services/dgis.service';
 import { MANAGER_NAME, QUESTION_MAX, QUESTION_MIN, QUESTIONS_PER_HOUR, answerQuestionInBackground, questionToDto } from '../services/productQuestions.service';
 import {
   applyWowToItems, activeWowPercent, getWowSettings, getCurrentMembership, membershipSavings, effectiveStatus, wowPriceOf, pushToCustomer,
@@ -898,6 +899,38 @@ shopRouter.get('/i18n/catalog', async (_req, res) => {
   }
 });
 
+/**
+ * Адрес через 2ГИС. enabled=false — ключа нет: приложение показывает обычные поля адреса.
+ * Подсказки/точка — через сервер, чтобы ключ 2ГИС не лежал в приложении.
+ */
+const geoPoint = (latRaw: unknown, lonRaw: unknown) => {
+  const lat = Number(latRaw), lon = Number(lonRaw);
+  return Number.isFinite(lat) && Number.isFinite(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && (lat !== 0 || lon !== 0) ? { lat, lon } : null;
+};
+shopRouter.get('/geo/config', (_req, res) => {
+  res.json({ enabled: dgisEnabled() });
+});
+shopRouter.get('/geo/suggest', async (req, res) => {
+  if (!dgisEnabled()) return res.status(503).json({ error: '2ГИС не подключён', items: [] });
+  const items = await suggestAddress(String(req.query.q ?? ''), geoPoint(req.query.lat, req.query.lon));
+  if (!items) return res.status(502).json({ error: '2ГИС не ответил', items: [] });
+  res.json({ items });
+});
+shopRouter.get('/geo/reverse', async (req, res) => {
+  if (!dgisEnabled()) return res.status(503).json({ error: '2ГИС не подключён' });
+  const p = geoPoint(req.query.lat, req.query.lon);
+  if (!p) return res.status(400).json({ error: 'Нужны lat и lon' });
+  const place = await reverseGeocode(p.lat, p.lon);
+  if (place === null) return res.status(502).json({ error: '2ГИС не ответил' });
+  res.json({ place: place ?? null });
+});
+shopRouter.get('/geo/map', (req, res) => {
+  if (!dgisEnabled()) return res.status(503).send('2ГИС не подключён');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(mapPageHtml(geoPoint(req.query.lat, req.query.lon) ?? ALMATY, String(req.query.lang ?? 'ru')));
+});
+
 /** Контакты магазина для «Связаться с нами» — задаются в админке (Настройки → Ключи сервисов). */
 shopRouter.get('/contact', (_req, res) => {
   const digits = (v?: string) => String(v ?? '').replace(/\D/g, '');
@@ -1024,6 +1057,9 @@ const createOrderSchema = z.object({
   floor: z.string().optional().nullable(),
   intercom: z.string().optional().nullable(),
   comment: z.string().optional().nullable(),
+  // Точка адреса на карте 2ГИС (подъезд) — для маршрута курьера и QR в накладной.
+  lat: z.number().min(-90).max(90).optional().nullable(),
+  lng: z.number().min(-180).max(180).optional().nullable(),
   customerName: z.string().min(1),
   phone: z.string().min(1),
   // Необязательно: e-mail для фискального чека. Пусто / с ошибкой — просто не отправляем на почту.
@@ -1111,6 +1147,7 @@ shopRouter.post('/orders', async (req, res) => {
         floor: parsed.data.floor || null,
         intercom: parsed.data.intercom || null,
         comment: parsed.data.comment || null,
+        ...(parsed.data.lat != null && parsed.data.lng != null ? { lat: parsed.data.lat, lng: parsed.data.lng } : {}),
         customerName: parsed.data.customerName,
         phone: parsed.data.phone,
         email: cleanEmail(parsed.data.email),
@@ -1522,6 +1559,8 @@ shopRouter.get('/orders/:id/waybill', async (req, res) => {
       entrance: order.entrance,
       floor: order.floor,
       intercom: order.intercom,
+      lat: order.lat ?? null,
+      lng: order.lng ?? null,
       items,
     });
 
