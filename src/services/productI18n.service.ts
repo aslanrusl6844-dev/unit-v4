@@ -148,7 +148,14 @@ export async function runI18nPass(visibleWhere: any, categories: string[]): Prom
     await import('./serviceKeys').then((m) => m.refreshServiceKeys()).catch(() => undefined);
     const rows: any[] = await prisma.product.findMany({ where: visibleWhere, select: { category: true, subcategory: true, type: true } });
     const types: any[] = await prisma.catalogType.findMany({ where: { active: true }, select: { type: true, category: true } }).catch(() => []);
-    const labels = [...categories, ...rows.flatMap((r) => [r.category, r.subcategory, r.type]), ...types.flatMap((t) => [t.type, t.category])];
+    // Витрины (названия на главной) и их подборки.
+    const showcases: any[] = await prisma.showcase.findMany({ where: { published: true }, select: { title: true, collections: { select: { title: true } } } }).catch(() => []);
+    const { APP_CATALOG_LABELS } = await import('../config/appCatalogLabels');
+    const labels = [
+      ...categories, ...APP_CATALOG_LABELS,
+      ...rows.flatMap((r) => [r.category, r.subcategory, r.type]), ...types.flatMap((t) => [t.type, t.category]),
+      ...showcases.flatMap((s) => [s.title, ...(s.collections ?? []).map((c: any) => c.title)]),
+    ];
     const labelCount = await translateCatalogLabels(labels);
     const { done, left } = await translatePendingProducts(visibleWhere);
     if (done || labelCount) logger.info({ products: done, left, labels: labelCount }, '[i18n] переведено');
