@@ -144,6 +144,8 @@ export async function runI18nPass(visibleWhere: any, categories: string[]): Prom
   if (running) return { products: 0, left: -1, labels: 0 };
   running = true;
   try {
+    // Ключ Claude может лежать в базе (Настройки → Ключи сервисов), а не в app.env.
+    await import('./serviceKeys').then((m) => m.refreshServiceKeys()).catch(() => undefined);
     const rows: any[] = await prisma.product.findMany({ where: visibleWhere, select: { category: true, subcategory: true, type: true } });
     const types: any[] = await prisma.catalogType.findMany({ where: { active: true }, select: { type: true, category: true } }).catch(() => []);
     const labels = [...categories, ...rows.flatMap((r) => [r.category, r.subcategory, r.type]), ...types.flatMap((t) => [t.type, t.category])];
