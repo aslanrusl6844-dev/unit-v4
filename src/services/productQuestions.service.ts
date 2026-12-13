@@ -47,7 +47,14 @@ export interface ProductForAnswer {
   shopPrice?: number | null; shopOldPrice?: number | null; shopStock?: number | null; variantLabel?: string | null;
 }
 
-export function buildAnswerPrompt(p: ProductForAnswer): string {
+const LANG_NAMES: Record<string, string> = { ru: 'русском', kk: 'казахском', en: 'английском', zh: 'китайском', ko: 'корейском', uz: 'узбекском (латиницей)', ky: 'кыргызском', tr: 'турецком' };
+
+/** Язык ответа по коду языка приложения покупателя; неизвестный — русский. */
+export function answerLanguage(code?: string | null): string {
+  return LANG_NAMES[String(code ?? '').toLowerCase()] ?? LANG_NAMES.ru;
+}
+
+export function buildAnswerPrompt(p: ProductForAnswer, lang?: string | null): string {
   const lines = [
     `Товар: ${p.name}`,
     p.variantLabel ? `Вариант: ${p.variantLabel}` : '',
@@ -59,7 +66,7 @@ export function buildAnswerPrompt(p: ProductForAnswer): string {
   ].filter(Boolean);
   return [
     `Ты — ${MANAGER_NAME}, менеджер интернет-магазина My Market (Казахстан). Отвечаешь покупателю на вопрос о товаре в разделе «Вопросы» на карточке товара. Ответ увидят все покупатели.`,
-    'Правила: пиши по-русски, вежливо и коротко (1–3 предложения), начинай с «Здравствуйте!».',
+    `Правила: пиши на ${answerLanguage(lang)} языке (на языке покупателя), вежливо и коротко (1–3 предложения), начни с приветствия на этом языке.`,
     'Опирайся только на данные о товаре ниже. Если ответа в них нет — честно скажи, что уточним, и предложи написать в чат поддержки Баурсаку. Ничего не выдумывай: размеров, сроков, гарантий, состава, которых нет в данных.',
     'Не обещай скидок и не называй цены, которых нет в данных. Не упоминай, что ты ИИ. Без эмодзи и разметки.',
     'Если вопрос не о товаре, грубый или это реклама — ответь одной вежливой фразой, что здесь отвечаем на вопросы о товаре.',
@@ -69,7 +76,7 @@ export function buildAnswerPrompt(p: ProductForAnswer): string {
 }
 
 /** Один ответ ИИ, без потока. null — ключа нет или ИИ не ответил. */
-export async function generateAnswer(p: ProductForAnswer, question: string, fetchImpl: typeof fetch = fetch): Promise<string | null> {
+export async function generateAnswer(p: ProductForAnswer, question: string, fetchImpl: typeof fetch = fetch, lang?: string | null): Promise<string | null> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) return null;
   const ac = new AbortController();
@@ -81,7 +88,7 @@ export async function generateAnswer(p: ProductForAnswer, question: string, fetc
       body: JSON.stringify({
         model: process.env.ASSISTANT_MODEL || DEFAULT_MODEL,
         max_tokens: 400,
-        system: buildAnswerPrompt(p),
+        system: buildAnswerPrompt(p, lang),
         messages: [{ role: 'user', content: question }],
       }),
       signal: ac.signal,
@@ -102,12 +109,12 @@ export async function generateAnswer(p: ProductForAnswer, question: string, fetc
 }
 
 /** Отвечает на вопрос в фоне. Не удалось — сообщает владельцу в Telegram, ответить можно из админки. */
-export async function answerQuestionInBackground(questionId: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+export async function answerQuestionInBackground(questionId: string, fetchImpl: typeof fetch = fetch, lang?: string | null): Promise<void> {
   try {
     const q = await prisma.shopQuestion.findUnique({ where: { id: questionId } });
     if (!q || q.answer) return;
     const product = await prisma.product.findFirst({ where: { OR: [{ sku: q.sku }, { shopArticle: q.sku }] } });
-    const answer = product ? await generateAnswer(product as any, q.text, fetchImpl) : null;
+    const answer = product ? await generateAnswer(product as any, q.text, fetchImpl, lang) : null;
     if (answer) {
       // Админ мог ответить раньше ИИ — тогда его ответ не трогаем.
       await prisma.shopQuestion.updateMany({ where: { id: q.id, answer: null }, data: { answer, answeredAt: new Date(), answeredBy: 'ai' } });

@@ -961,6 +961,8 @@ const askQuestionSchema = z.object({
   text: z.string().trim().min(QUESTION_MIN, 'Слишком короткий вопрос').max(QUESTION_MAX, 'Вопрос слишком длинный'),
   phone: z.string().min(5),
   name: z.string().trim().max(60).optional().nullable(),
+  /** Язык приложения покупателя — на нём отвечает My Market Manager. */
+  lang: z.string().trim().max(5).optional().nullable(),
 });
 
 /** Задать вопрос. Нужен вход (телефон). Ответ ИИ приходит в фоне за несколько секунд. */
@@ -980,7 +982,7 @@ shopRouter.post('/products/:sku/questions', async (req, res) => {
     const q = await prisma.shopQuestion.create({
       data: { sku: product.sku, authorPhone: phone, authorName: parsed.data.name?.trim() || null, text: parsed.data.text },
     });
-    void answerQuestionInBackground(q.id);
+    void answerQuestionInBackground(q.id, fetch, parsed.data.lang);
     res.status(201).json(questionToDto(q));
   } catch (err: any) {
     logger.error({ err }, '[Shop API] POST /products/:sku/questions упал');
