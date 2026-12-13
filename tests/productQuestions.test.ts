@@ -118,6 +118,9 @@ describe('Вопросы о товаре', () => {
     assert.match(sent.system, /Кроссовки/);
     assert.match(sent.system, /В наличии: 3/);
     assert.equal(sent.messages[0].content, 'Есть 43?');
+    assert.match(sent.system, /на русском языке/);
+    assert.match(svc.buildAnswerPrompt({ name: 'x' }, 'kk'), /на казахском языке/);
+    assert.match(svc.buildAnswerPrompt({ name: 'x' }, 'xx'), /на русском языке/);
   });
   test('без ключа ИИ — null', async () => {
     assert.equal(await svc.generateAnswer({ name: 'x' }, 'y'), null);
