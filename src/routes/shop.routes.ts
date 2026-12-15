@@ -931,6 +931,12 @@ shopRouter.get('/geo/map', (req, res) => {
   res.send(mapPageHtml(geoPoint(req.query.lat, req.query.lon) ?? ALMATY, String(req.query.lang ?? 'ru')));
 });
 
+// Ошибки карты 2ГИС из WebView приложения — в лог сервера (для разбора «серой карты»).
+shopRouter.post('/geo/log', (req, res) => {
+  const msg = String((req.body as any)?.message ?? '').slice(0, 300);
+  if (msg) logger.warn({ msg, ua: String(req.headers['user-agent'] ?? '').slice(0, 120) }, '[2ГИС] карта в приложении');
+  res.json({ ok: true });
+});
 shopRouter.get('/geo/yard-map', (req, res) => {
   if (!dgisEnabled()) return res.status(503).send('2ГИС не подключён');
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
