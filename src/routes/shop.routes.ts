@@ -27,7 +27,7 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { deliveryFeeFor, deliveryFeeOfOrder } from '../config/shopDelivery';
 import { fiscalizeOrder, ofdReceiptUrl, rekassaAuto } from '../services/rekassa.service';
 import { catalogDictionary } from '../services/productI18n.service';
-import { ALMATY, dgisEnabled, mapPageHtml, reverseGeocode, suggestAddress } from '../services/dgis.service';
+import { ALMATY, dgisEnabled, mapPageHtml, reverseGeocode, suggestAddress, yardMapPageHtml } from '../services/dgis.service';
 import { MANAGER_NAME, QUESTION_MAX, QUESTION_MIN, QUESTIONS_PER_HOUR, answerQuestionInBackground, questionToDto } from '../services/productQuestions.service';
 import {
   applyWowToItems, activeWowPercent, getWowSettings, getCurrentMembership, membershipSavings, effectiveStatus, wowPriceOf, pushToCustomer,
@@ -929,6 +929,13 @@ shopRouter.get('/geo/map', (req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.send(mapPageHtml(geoPoint(req.query.lat, req.query.lon) ?? ALMATY, String(req.query.lang ?? 'ru')));
+});
+
+shopRouter.get('/geo/yard-map', (req, res) => {
+  if (!dgisEnabled()) return res.status(503).send('2ГИС не подключён');
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(yardMapPageHtml(geoPoint(req.query.lat, req.query.lon) ?? ALMATY, String(req.query.lang ?? 'ru')));
 });
 
 /** Контакты магазина для «Связаться с нами» — задаются в админке (Настройки → Ключи сервисов). */

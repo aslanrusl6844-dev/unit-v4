@@ -20,6 +20,8 @@ export interface GeoPlace {
   street: string;
   house: string;
   district: string;
+  /** Жилой комплекс, если 2ГИС его знает («Alma City»). */
+  complex: string;
   postcode: string;
   lat: number | null;
   lon: number | null;
@@ -46,12 +48,17 @@ export function toGeoPlace(item: any): GeoPlace | null {
     house = house || addrName.slice(i + 1).trim();
   }
   if (!street || !house) return null;
+  // У здания в ЖК name — «Alma City, жилой комплекс», а address_name — сам адрес.
+  const name = String(item.name ?? '').trim();
+  const complex = /жилой комплекс/i.test(name) && name !== addrName
+    ? name.replace(/,?\s*жилой комплекс/i, '').trim()
+    : '';
   const lat = Number(item.point?.lat);
   const lon = Number(item.point?.lon);
   return {
     title: `${street}, ${house}`,
-    subtitle: [city, district].filter(Boolean).join(', '),
-    city, street, house, district,
+    subtitle: [[city, district].filter(Boolean).join(', '), complex ? `ЖК ${complex}` : ''].filter(Boolean).join(' · '),
+    city, street, house, district, complex,
     postcode: String(item.address?.postcode ?? '').trim(),
     lat: Number.isFinite(lat) ? lat : null,
     lon: Number.isFinite(lon) ? lon : null,
@@ -169,6 +176,53 @@ export function mapPageHtml(center: { lat: number; lon: number }, lang: string):
     window.myMarketCenter=function(lat,lon){map.setCenter([lon,lat]);map.setZoom(17);};
     setTimeout(function(){send(map)},600);
   }catch(e){if(window.MyMarketMap&&window.MyMarketMap.onError)window.MyMarketMap.onError(String(e));}
+})();
+</script></body></html>`;
+}
+
+/**
+ * Карта «Двора» для приложения: круг радиуса, красные точки магазинов с названием,
+ * голубая точка покупателя. Данные приходят из приложения: window.myMarketYard({...}).
+ * Тап по магазину — MyMarketMap.onShop(id); карта готова — MyMarketMap.onReady().
+ */
+export function yardMapPageHtml(center: { lat: number; lon: number }, lang: string): string {
+  const key = JSON.stringify(dgisKey());
+  const c = JSON.stringify([center.lon, center.lat]);
+  const l = JSON.stringify(/^[a-z]{2}$/.test(lang) ? lang : 'ru');
+  return `<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>html,body,#map{margin:0;width:100%;height:100%;overflow:hidden;background:#EDEFE6;font-family:system-ui,sans-serif}
+.shop{display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-9px);cursor:pointer}
+.dot{width:14px;height:14px;border-radius:7px;background:#E53935;border:3px solid #fff;box-shadow:0 1px 4px #0006}
+.lbl{margin-top:3px;max-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;font-weight:600;color:#1F2430;background:#fffe;border-radius:6px;padding:1px 6px;box-shadow:0 1px 3px #0003}
+.me{width:18px;height:18px;border-radius:9px;background:#3F8CEF;border:4px solid #fff;box-shadow:0 1px 6px #0006;transform:translate(-50%,-50%)}</style>
+</head><body><div id="map"></div>
+<script src="https://mapgl.2gis.com/api/js/v1"></script>
+<script>
+(function(){
+  var B=window.MyMarketMap, map, circle=null, marks=[];
+  try{ map=new mapgl.Map('map',{center:${c},zoom:14,key:${key},lang:${l},zoomControl:false}); }
+  catch(e){ if(B&&B.onError)B.onError(String(e)); return; }
+  function clear(){ if(circle){circle.destroy();circle=null;} marks.forEach(function(m){m.destroy()}); marks=[]; }
+  window.myMarketYard=function(d){
+    try{
+      clear();
+      var ctr=[d.lon,d.lat];
+      map.setCenter(ctr); if(d.zoom) map.setZoom(d.zoom);
+      circle=new mapgl.Circle(map,{coordinates:ctr,radius:d.radius,color:'#7CB3422E',strokeColor:'#7CB342D9',strokeWidth:2});
+      (d.shops||[]).forEach(function(s){
+        var el=document.createElement('div'); el.className='shop';
+        var dot=document.createElement('div'); dot.className='dot'; el.appendChild(dot);
+        if(d.labels){var t=document.createElement('div'); t.className='lbl'; t.textContent=s.name; el.appendChild(t);}
+        el.addEventListener('click',function(ev){ev.stopPropagation(); if(B&&B.onShop)B.onShop(String(s.id));});
+        marks.push(new mapgl.HtmlMarker(map,{coordinates:[s.lng,s.lat],html:el,interactive:true}));
+      });
+      var me=document.createElement('div'); me.className='me';
+      marks.push(new mapgl.HtmlMarker(map,{coordinates:ctr,html:me}));
+    }catch(e){ if(B&&B.onError)B.onError(String(e)); }
+  };
+  map.on('styleload',function(){ if(B&&B.onReady)B.onReady(); });
+  setTimeout(function(){ if(B&&B.onReady)B.onReady(); },1500);
 })();
 </script></body></html>`;
 }
