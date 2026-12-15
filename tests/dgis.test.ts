@@ -79,3 +79,24 @@ test('страница карты: центр и мост в приложени�
   assert.match(html, /"kk"/);
   delete process.env.DGIS_API_KEY;
 });
+
+test('ЖК: название жилого комплекса попадает в подсказку', () => {
+  const p = g.toGeoPlace({
+    type: 'building', name: 'Alma City, жилой комплекс', address_name: 'улица Жунисова, 10 к1',
+    address: { components: [{ type: 'street_number', street: 'улица Жунисова', number: '10 к1' }] },
+    adm_div: [{ type: 'city', name: 'Алматы' }, { type: 'district', name: 'Алатауский район' }],
+  });
+  assert.equal(p.complex, 'Alma City');
+  assert.equal(p.subtitle, 'Алматы, Алатауский район · ЖК Alma City');
+  assert.equal(g.toGeoPlace(building).complex, '');
+});
+
+test('карта Двора: круг, магазины и мост в приложение', () => {
+  process.env.DGIS_API_KEY = 'K1';
+  const html = g.yardMapPageHtml({ lat: 43.2, lon: 76.9 }, 'ru');
+  assert.match(html, /mapgl\.Circle/);
+  assert.match(html, /HtmlMarker/);
+  assert.match(html, /MyMarketMap/);
+  assert.match(html, /myMarketYard/);
+  delete process.env.DGIS_API_KEY;
+});
