@@ -169,7 +169,10 @@ export function dgisRouteUrl(p: { lat?: number | null; lng?: number | null; city
  */
 const SIZE_GUARD = `function whenSized(f){var n=0;(function t(){var e=document.getElementById('map');if((e.clientWidth>0&&e.clientHeight>0)||n++>100)f();else setTimeout(t,50);})();}
 function keepSized(m){function r(){try{m.invalidateSize();}catch(e){}}window.addEventListener('resize',r);if(window.ResizeObserver)new ResizeObserver(r).observe(document.getElementById('map'));setTimeout(r,300);setTimeout(r,1200);}
-window.addEventListener('error',function(e){try{if(window.MyMarketMap&&window.MyMarketMap.onLog)window.MyMarketMap.onLog(String(e.message||e));}catch(x){}});`;
+window.addEventListener('error',function(e){try{if(window.MyMarketMap&&window.MyMarketMap.onLog)window.MyMarketMap.onLog(String(e.message||e));}catch(x){}});
+function mapDiag(){var e=document.getElementById('map'),c=document.querySelector('canvas'),g=null;try{var t=document.createElement('canvas');g=!!(t.getContext('webgl2')||t.getContext('webgl'));}catch(x){}
+return 'mapgl='+(typeof mapgl)+' box='+(e?e.clientWidth+'x'+e.clientHeight:'-')+' canvas='+(c?c.width+'x'+c.height:'none')+' webgl='+g+' dpr='+window.devicePixelRatio+' ua='+navigator.userAgent.slice(-40);}
+function watchLoad(m){var ok=false;m.on('styleload',function(){ok=true;});setTimeout(function(){if(!ok&&window.MyMarketMap&&window.MyMarketMap.onError)window.MyMarketMap.onError('нет загрузки карты: '+mapDiag());},9000);}`;
 
 /** Страница карты для приложения: метка в центре, карта двигается, точка уходит в приложение. */
 export function mapPageHtml(center: { lat: number; lon: number }, lang: string): string {
@@ -190,11 +193,11 @@ whenSized(function(){
   function send(m){try{var c=m.getCenter();if(window.MyMarketMap)window.MyMarketMap.onMove(c[1],c[0]);}catch(e){}}
   try{
     var map=new mapgl.Map('map',{center:${c},zoom:17,key:${key},lang:${l},zoomControl:'centerRight'});
-    keepSized(map);
+    keepSized(map); watchLoad(map);
     map.on('moveend',function(){send(map)});
     window.myMarketCenter=function(lat,lon){map.setCenter([lon,lat]);map.setZoom(17);};
     setTimeout(function(){send(map)},600);
-  }catch(e){if(window.MyMarketMap&&window.MyMarketMap.onError)window.MyMarketMap.onError(String(e));}
+  }catch(e){if(window.MyMarketMap&&window.MyMarketMap.onError)window.MyMarketMap.onError(String(e)+' '+mapDiag());}
 });
 </script></body></html>`;
 }
@@ -220,8 +223,8 @@ var LBL='margin-top:3px;max-width:130px;white-space:nowrap;overflow:hidden;text-
 var ME='box-sizing:border-box;width:20px;height:20px;border-radius:50%;background:#3F8CEF;border:4px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.4);transform:translate(-50%,-50%)';
 whenSized(function(){
   var B=window.MyMarketMap, map, circle=null, marks=[];
-  try{ map=new mapgl.Map('map',{center:${c},zoom:14,key:${key},lang:${l},zoomControl:false}); keepSized(map); }
-  catch(e){ if(B&&B.onError)B.onError(String(e)); return; }
+  try{ map=new mapgl.Map('map',{center:${c},zoom:14,key:${key},lang:${l},zoomControl:false}); keepSized(map); watchLoad(map); }
+  catch(e){ if(B&&B.onError)B.onError(String(e)+' '+mapDiag()); return; }
   function clear(){ if(circle){circle.destroy();circle=null;} marks.forEach(function(m){m.destroy()}); marks=[]; }
   window.myMarketYard=function(d){
     try{
