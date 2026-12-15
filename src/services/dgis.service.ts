@@ -101,9 +101,18 @@ async function call(path: string, params: Record<string, string>, fetchImpl: typ
   }
 }
 
+/** «жунисова10/16» → «жунисова 10/16»: 2ГИС не находит дом, если номер прилип к улице. */
+export function normalizeAddressQuery(q: string): string {
+  return String(q ?? '')
+    .replace(/([A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі])(\d)/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+}
+
 /** Подсказки адреса (только здания с улицей и домом). null — 2ГИС недоступен. */
 export async function suggestAddress(q: string, near?: { lat: number; lon: number } | null, fetchImpl: typeof fetch = fetch): Promise<GeoPlace[] | null> {
-  const text = q.trim().replace(/\s+/g, ' ').slice(0, 120);
+  const text = normalizeAddressQuery(q);
   if (text.length < 3) return [];
   const point = near ?? ALMATY;
   const k = `s|${text.toLowerCase()}|${point.lat.toFixed(2)},${point.lon.toFixed(2)}`;
@@ -154,6 +163,14 @@ export function dgisRouteUrl(p: { lat?: number | null; lng?: number | null; city
   return `https://2gis.kz/search/${encodeURIComponent(text)}`;
 }
 
+/**
+ * В WebView приложения страница часто стартует с размером 0×0 (экран ещё раскладывается) —
+ * MapGL тогда рисует пустой холст. Ждём реальный размер и пересчитываем карту при изменении.
+ */
+const SIZE_GUARD = `function whenSized(f){var n=0;(function t(){var e=document.getElementById('map');if((e.clientWidth>0&&e.clientHeight>0)||n++>100)f();else setTimeout(t,50);})();}
+function keepSized(m){function r(){try{m.invalidateSize();}catch(e){}}window.addEventListener('resize',r);if(window.ResizeObserver)new ResizeObserver(r).observe(document.getElementById('map'));setTimeout(r,300);setTimeout(r,1200);}
+window.addEventListener('error',function(e){try{if(window.MyMarketMap&&window.MyMarketMap.onLog)window.MyMarketMap.onLog(String(e.message||e));}catch(x){}});`;
+
 /** Страница карты для приложения: метка в центре, карта двигается, точка уходит в приложение. */
 export function mapPageHtml(center: { lat: number; lon: number }, lang: string): string {
   const key = JSON.stringify(dgisKey());
@@ -168,15 +185,17 @@ export function mapPageHtml(center: { lat: number; lon: number }, lang: string):
 <svg id="pin" viewBox="0 0 24 30" aria-hidden="true"><path d="M12 29s-10-9-10-17a10 10 0 0 1 20 0c0 8-10 17-10 17z" fill="#2563EB"/><circle cx="12" cy="12" r="4" fill="#fff"/></svg>
 <script src="https://mapgl.2gis.com/api/js/v1"></script>
 <script>
-(function(){
+${SIZE_GUARD}
+whenSized(function(){
   function send(m){try{var c=m.getCenter();if(window.MyMarketMap)window.MyMarketMap.onMove(c[1],c[0]);}catch(e){}}
   try{
     var map=new mapgl.Map('map',{center:${c},zoom:17,key:${key},lang:${l},zoomControl:'centerRight'});
+    keepSized(map);
     map.on('moveend',function(){send(map)});
     window.myMarketCenter=function(lat,lon){map.setCenter([lon,lat]);map.setZoom(17);};
     setTimeout(function(){send(map)},600);
   }catch(e){if(window.MyMarketMap&&window.MyMarketMap.onError)window.MyMarketMap.onError(String(e));}
-})();
+});
 </script></body></html>`;
 }
 
@@ -191,17 +210,17 @@ export function yardMapPageHtml(center: { lat: number; lon: number }, lang: stri
   const l = JSON.stringify(/^[a-z]{2}$/.test(lang) ? lang : 'ru');
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<style>html,body,#map{margin:0;width:100%;height:100%;overflow:hidden;background:#EDEFE6;font-family:system-ui,sans-serif}
-.shop{display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-9px);cursor:pointer}
-.dot{width:14px;height:14px;border-radius:7px;background:#E53935;border:3px solid #fff;box-shadow:0 1px 4px #0006}
-.lbl{margin-top:3px;max-width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;font-weight:600;color:#1F2430;background:#fffe;border-radius:6px;padding:1px 6px;box-shadow:0 1px 3px #0003}
-.me{width:18px;height:18px;border-radius:9px;background:#3F8CEF;border:4px solid #fff;box-shadow:0 1px 6px #0006;transform:translate(-50%,-50%)}</style>
+<style>html,body,#map{margin:0;width:100%;height:100%;overflow:hidden;background:#EDEFE6;font-family:system-ui,sans-serif}</style>
 </head><body><div id="map"></div>
 <script src="https://mapgl.2gis.com/api/js/v1"></script>
 <script>
-(function(){
+${SIZE_GUARD}
+var DOT='box-sizing:border-box;width:16px;height:16px;border-radius:50%;background:#E53935;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)';
+var LBL='margin-top:3px;max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;font-weight:600;color:#1F2430;background:rgba(255,255,255,.95);border-radius:6px;padding:1px 6px;box-shadow:0 1px 3px rgba(0,0,0,.2)';
+var ME='box-sizing:border-box;width:20px;height:20px;border-radius:50%;background:#3F8CEF;border:4px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.4);transform:translate(-50%,-50%)';
+whenSized(function(){
   var B=window.MyMarketMap, map, circle=null, marks=[];
-  try{ map=new mapgl.Map('map',{center:${c},zoom:14,key:${key},lang:${l},zoomControl:false}); }
+  try{ map=new mapgl.Map('map',{center:${c},zoom:14,key:${key},lang:${l},zoomControl:false}); keepSized(map); }
   catch(e){ if(B&&B.onError)B.onError(String(e)); return; }
   function clear(){ if(circle){circle.destroy();circle=null;} marks.forEach(function(m){m.destroy()}); marks=[]; }
   window.myMarketYard=function(d){
@@ -211,18 +230,18 @@ export function yardMapPageHtml(center: { lat: number; lon: number }, lang: stri
       map.setCenter(ctr); if(d.zoom) map.setZoom(d.zoom);
       circle=new mapgl.Circle(map,{coordinates:ctr,radius:d.radius,color:'#7CB3422E',strokeColor:'#7CB342D9',strokeWidth:2});
       (d.shops||[]).forEach(function(s){
-        var el=document.createElement('div'); el.className='shop';
-        var dot=document.createElement('div'); dot.className='dot'; el.appendChild(dot);
-        if(d.labels){var t=document.createElement('div'); t.className='lbl'; t.textContent=s.name; el.appendChild(t);}
+        var el=document.createElement('div'); el.style.cssText='display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-8px);cursor:pointer';
+        var dot=document.createElement('div'); dot.style.cssText=DOT; el.appendChild(dot);
+        if(d.labels){var t=document.createElement('div'); t.style.cssText=LBL; t.textContent=s.name; el.appendChild(t);}
         el.addEventListener('click',function(ev){ev.stopPropagation(); if(B&&B.onShop)B.onShop(String(s.id));});
         marks.push(new mapgl.HtmlMarker(map,{coordinates:[s.lng,s.lat],html:el,interactive:true}));
       });
-      var me=document.createElement('div'); me.className='me';
+      var me=document.createElement('div'); me.style.cssText=ME;
       marks.push(new mapgl.HtmlMarker(map,{coordinates:ctr,html:me}));
     }catch(e){ if(B&&B.onError)B.onError(String(e)); }
   };
   map.on('styleload',function(){ if(B&&B.onReady)B.onReady(); });
   setTimeout(function(){ if(B&&B.onReady)B.onReady(); },1500);
-})();
+});
 </script></body></html>`;
 }

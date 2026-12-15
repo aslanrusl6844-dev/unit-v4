@@ -100,3 +100,17 @@ test('карта Двора: круг, магазины и мост в прил�
   assert.match(html, /myMarketYard/);
   delete process.env.DGIS_API_KEY;
 });
+
+test('запрос адреса: номер дома отделяется от улицы', () => {
+  assert.equal(g.normalizeAddressQuery('Алматы, жунисова10/16'), 'Алматы, жунисова 10/16');
+  assert.equal(g.normalizeAddressQuery('  Абая   15 '), 'Абая 15');
+});
+
+test('страницы карт ждут размер и пересчитывают карту', () => {
+  process.env.DGIS_API_KEY = 'K1';
+  for (const html of [g.mapPageHtml({ lat: 43.2, lon: 76.9 }, 'ru'), g.yardMapPageHtml({ lat: 43.2, lon: 76.9 }, 'ru')]) {
+    assert.match(html, /whenSized/);
+    assert.match(html, /invalidateSize/);
+  }
+  delete process.env.DGIS_API_KEY;
+});
