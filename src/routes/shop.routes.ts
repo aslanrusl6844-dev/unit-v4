@@ -1136,6 +1136,7 @@ shopRouter.post('/orders', async (req, res) => {
       }
     }
     const total = itemsSubtotal - wowDiscount + deliveryFee;
+    const testOrder = isTestPhone(parsed.data.phone);
 
     // Гарантируем уникальность номера — крайне маловероятная коллизия, но
     // проверяем, а не полагаемся вслепую на рандом.
@@ -1159,7 +1160,8 @@ shopRouter.post('/orders', async (req, res) => {
         entrance: parsed.data.entrance || null,
         floor: parsed.data.floor || null,
         intercom: parsed.data.intercom || null,
-        comment: parsed.data.comment || null,
+        // Заказ проверяющего магазина приложений — помечен, никуда не уходит (ни Telegram, ни оплата, ни отчёты).
+        comment: testOrder ? [TEST_ORDER_MARK, parsed.data.comment].filter(Boolean).join('\n') : (parsed.data.comment || null),
         ...(parsed.data.lat != null && parsed.data.lng != null ? { lat: parsed.data.lat, lng: parsed.data.lng } : {}),
         customerName: parsed.data.customerName,
         phone: parsed.data.phone,
@@ -1179,7 +1181,8 @@ shopRouter.post('/orders', async (req, res) => {
     // всё внутри) не отменяет заказ и не меняет код ответа — try/catch ниже
     // на всякий случай ловит и то, чего сама функция в теории не должна бросать.
     try {
-      await sendOrderNotify(order);
+      if (testOrder) logger.warn({ number: order.number }, '[Shop API] тестовый заказ (проверка магазина приложений) — Telegram не отправляется');
+      else await sendOrderNotify(order);
     } catch (err: any) {
       logger.error({ err }, '[Telegram] sendOrderNotify не должен был бросить исключение');
     }
@@ -1215,6 +1218,10 @@ export async function markShopOrderAsPaid(orderId: string): Promise<
   if (!shopOrder) return { ok: false, reason: 'not_found' };
   if (shopOrder.status !== 'pending_payment') {
     return { ok: false, reason: 'wrong_status', status: shopOrder.status };
+  }
+  // Тестовый заказ проверяющего: не оплачивается — остаток, отчёты, курьер и касса не трогаются.
+  if (isTestPhone(shopOrder.phone)) {
+    return { ok: false, reason: 'wrong_status', status: 'test' };
   }
 
   const items: Array<{ sku: string; name: string; price: number; quantity: number }> = JSON.parse(shopOrder.items);
@@ -1297,6 +1304,7 @@ shopRouter.post('/orders/:id/paid', async (req, res) => {
     const result = await markShopOrderAsPaid(req.params.id);
     if (!result.ok) {
       if (result.reason === 'not_found') return res.status(404).json({ error: 'Заказ не найден' });
+      if (result.status === 'test') return res.status(409).json({ error: 'Тестовый заказ — оплата не требуется', reason: 'test_order' });
       return res.status(409).json({ error: `Заказ уже в статусе "${result.status}" — повторно оплатить нельзя` });
     }
     res.json({ ok: true, status: 'paid' });
@@ -2121,9 +2129,10 @@ const loginCodeHash = (phone: string, code: string) =>
   createHmac('sha256', env.shopAppKey || 'no-key').update(`${phone}:${code}`).digest('hex');
 
 /**
- * ТЕСТОВЫЕ НОМЕРА (временно, пока не подключено платное SMS): env LOGIN_TEST_CODES="77001112233:4821,77005556677:1234".
- * Для перечисленных номеров код входа заранее известен владельцу, SMS и пуш не отправляются. Любого другого номера
- * это не касается. Отключается удалением переменной в Vercel (+ Redeploy).
+ * ТЕСТОВЫЕ НОМЕРА для проверяющих Google Play / App Store: LOGIN_TEST_CODES="77000000001:4821,77005556677:1234" —
+ * задаётся в админке (Настройки → Ключи сервисов) или в env. Для перечисленных номеров код входа заранее известен,
+ * SMS и пуш не отправляются. Заказы с этих номеров — тестовые (см. isTestPhone): без Telegram, без оплаты и отчётов.
+ * Любого другого номера это не касается. Пусто — тестовый вход выключен.
  */
 const loginTestCode = (phone: string): string | null => {
   for (const entry of (process.env.LOGIN_TEST_CODES ?? '').split(',')) {
@@ -2132,6 +2141,13 @@ const loginTestCode = (phone: string): string | null => {
   }
   return null;
 };
+
+/** Номер из LOGIN_TEST_CODES (проверяющие магазинов приложений). Принимает номер в любом виде. */
+export const isTestPhone = (rawPhone: string | null | undefined): boolean => {
+  const phone = normalizePhone(String(rawPhone ?? ''));
+  return !!phone && loginTestCode(phone) !== null;
+};
+export const TEST_ORDER_MARK = '🧪 ТЕСТ — проверка Google Play / App Store, не отправлять';
 
 const loginCodeRequestSchema = z.object({ phone: z.string().min(1), channel: z.enum(['auto', 'whatsapp']).optional() });
 const loginCodeVerifySchema = z.object({ phone: z.string().min(1), code: z.string().regex(/^\d{4}$/) });

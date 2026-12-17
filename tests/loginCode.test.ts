@@ -21,6 +21,7 @@ let devices: Row[] = [];
 let codes: Row[] = [];
 let yardShops: string[] = [];
 let calls: string[] = [];
+let orders: Row[] = [];
 const rec = (name: string) => async (a: Row) => { calls.push(name + ':' + JSON.stringify(a.where)); return { count: 1 }; };
 const none = async () => null;
 const stub: Row = {
@@ -42,8 +43,12 @@ const stub: Row = {
   shopOrder: {
     findMany: async () => [{ id: 'o1', phone: '+7 (700) 111-22-33' }, { id: 'o2', phone: '+7 700 999 22 33' }],
     updateMany: async (a: Row) => { calls.push('shopOrder:' + JSON.stringify(a.where) + JSON.stringify(a.data)); return { count: a.where.id.in.length }; },
+    findUnique: async (a: Row) => (a.where.id ? orders.find((o) => o.id === a.where.id) ?? null : null),
+    create: async (a: Row) => { const o = { id: 'new' + orders.length, ...a.data }; orders.push(o); calls.push('shopOrder.create'); return o; },
+    update: async () => { calls.push('shopOrder.update'); return {}; },
   },
   shopReturn: { updateMany: rec('shopReturn') },
+  product: { findFirst: async () => null, update: async () => ({}) },
   yardOrder: { updateMany: rec('yardOrder') },
   wowMembership: { updateMany: rec('wowMembership') },
   shopLoginCode: {
@@ -119,7 +124,7 @@ before(async () => {
   port = (server.address() as any).port;
 });
 after(() => new Promise<void>((r) => server.close(() => r())));
-beforeEach(() => { devices = [{ phone: '77001112233', token: 'ExponentPushToken[known]' }]; codes = []; yardShops = []; calls = []; expoCalls = []; expoOk = true; smsCalls = []; smsOk = true; });
+beforeEach(() => { orders = []; devices = [{ phone: '77001112233', token: 'ExponentPushToken[known]' }]; codes = []; yardShops = []; calls = []; expoCalls = []; expoOk = true; smsCalls = []; smsOk = true; });
 
 describe('POST /auth/request-code', () => {
   test('известный номер: код уходит пушем на его устройство, платное SMS не тратится, в ответе кода нет', async () => {
@@ -303,5 +308,37 @@ describe('POST /auth/delete-account', () => {
     assert.equal(r.json.reason, 'has_business');
     assert.equal(devices.length, 1);
     assert.equal(calls.length, 0);
+  });
+});
+
+describe('тестовые заказы (проверяющие Google Play / App Store)', () => {
+  const order = (phone: string) => ({
+    city: 'Алматы', street: 'Абая', house: '1', customerName: 'Reviewer', phone,
+    items: [{ sku: '1234567', name: 'Крем', price: 5000, quantity: 1 }],
+  });
+  test('заказ с тестового номера помечен «ТЕСТ», создаётся как обычно', async () => {
+    const r = await call('/api/shop/orders', order('+7 700 555 00 00'));
+    assert.equal(r.status, 201);
+    assert.match(String(orders[0].comment), /ТЕСТ/);
+    assert.equal(orders[0].status, 'pending_payment');
+  });
+  test('заказ обычного номера не помечается', async () => {
+    const r = await call('/api/shop/orders', { ...order('+7 701 234 56 78'), comment: 'домофон 12' });
+    assert.equal(r.status, 201);
+    assert.equal(orders[0].comment, 'домофон 12');
+  });
+  test('тестовый заказ нельзя отметить оплаченным — остаток и отчёты не трогаются', async () => {
+    orders.push({ id: 't1', status: 'pending_payment', phone: '+77005550001', items: '[]', total: 1000, logisticsCost: 0 });
+    const r = await call('/api/shop/orders/t1/paid', {});
+    assert.equal(r.status, 409);
+    assert.equal(r.json.reason, 'test_order');
+    assert.ok(!calls.includes('shopOrder.update'));
+  });
+  test('isTestPhone узнаёт номер в любом виде, обычный — нет', () => {
+    const { isTestPhone } = require('../src/routes/shop.routes');
+    assert.equal(isTestPhone('+7 (700) 555-00-00'), true);
+    assert.equal(isTestPhone('87005550001'), true);
+    assert.equal(isTestPhone('+7 701 234 56 78'), false);
+    assert.equal(isTestPhone(''), false);
   });
 });
