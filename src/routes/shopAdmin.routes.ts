@@ -1063,6 +1063,9 @@ shopAdminRouter.post('/orders/:id/mark-paid', async (req, res) => {
     }
 
     const result = await markShopOrderAsPaid(order.id);
+    if (!result.ok && result.reason === 'wrong_status' && result.status === 'test') {
+      return res.status(409).json({ error: 'Это тестовый заказ проверяющего Google Play / App Store — его не оплачивают' });
+    }
     if (!result.ok) {
       // Между проверкой выше и этим вызовом заказ успел измениться
       // (гонка) — сообщаем честно, не притворяемся, что всё получилось.

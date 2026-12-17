@@ -20,6 +20,7 @@ export const SERVICE_KEYS = [
   { name: 'DGIS_API_KEY', label: '2ГИС — подсказки адреса, точка на карте, маршрут в накладной', hint: 'platform.2gis.ru → Ключи → ключ с доступом к Suggest, Geocoder и MapGL' },
   { name: 'CLOUDFLARE_STREAM_TOKEN', label: 'Cloudflare Stream — эфиры, когда закончатся бесплатные минуты Agora', hint: 'dash.cloudflare.com → Мой профиль → API-токены → Создать токен с правом Stream: Edit' },
   { name: 'LIVE_ALERT_PHONE', label: 'Эфиры — телефон для пуша «бесплатные минуты заканчиваются»', hint: 'цифрами, по умолчанию 77772761813' },
+  { name: 'LOGIN_TEST_CODES', label: 'Тестовый вход для проверяющих Google Play / App Store', hint: 'номер:код из 4 цифр, например 77000000001:4821 (несколько — через запятую). Заказы с этого номера — тестовые: без Telegram, оплаты и отчётов. Пусто — тестовый вход выключен' },
   { name: 'FRIEND_OZON_KEY', label: 'Ozon друга — Озон-бот (кнопка «🏪 Магазин»)', hint: 'Client-Id:Api-Key из кабинета Ozon Seller друга, через двоеточие', test: true },
 ] as const;
 export type ServiceKeyName = (typeof SERVICE_KEYS)[number]['name'];
