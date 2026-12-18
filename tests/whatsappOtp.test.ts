@@ -175,6 +175,23 @@ describe('Код входа в WhatsApp', () => {
     assert.equal(messages.length, 0);
   });
 
+  test('номер из WA_OTP_NO_LIMIT: лимит «3 в час» не действует, другие номера — как раньше', async () => {
+    const now = Date.now();
+    process.env.WA_OTP_NO_LIMIT = '8 777 123 45 67, 77009998877';
+    try {
+      sends = [0, 1, 2].map((i) => ({ phone: '77771234567', createdAt: new Date(now - (50 - i) * 60_000) }));
+      const ok = await call('POST', '/api/shop/auth/request-code', { phone: '77771234567', channel: 'whatsapp' });
+      assert.equal(ok.status, 200);
+      assert.equal(ok.json.whatsapp, true);
+      assert.equal(messages.length, 1);
+      sends = [0, 1, 2].map((i) => ({ phone: '77015550000', createdAt: new Date(now - (50 - i) * 60_000) }));
+      const other = await call('POST', '/api/shop/auth/request-code', { phone: '77015550000', channel: 'whatsapp' });
+      assert.equal(other.status, 429);
+    } finally {
+      delete process.env.WA_OTP_NO_LIMIT;
+    }
+  });
+
   test('суточный лимит на всех: при достижении коды в WhatsApp не уходят', async () => {
     process.env.WHATSAPP_OTP_DAILY_LIMIT = '2';
     sends = [{ phone: '77000000001', createdAt: new Date() }, { phone: '77000000002', createdAt: new Date() }];
