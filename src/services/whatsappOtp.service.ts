@@ -104,10 +104,23 @@ export function resetWaOtpCache(status: TemplateStatus | null = null) {
   ensuring = null;
 }
 
+/**
+ * Номера без лимита «3 кода в час» (ключ WA_OTP_NO_LIMIT в админке, через запятую) — например,
+ * владелец, когда проверяет вход. Сравниваем последние 10 цифр: 8777…, +7777… и 7777… — один номер.
+ */
+export function waOtpNoLimit(phone: string): boolean {
+  const tail = (v: string) => v.replace(/\D/g, '').slice(-10);
+  const me = tail(phone);
+  if (me.length < 10) return false;
+  return (process.env.WA_OTP_NO_LIMIT ?? '').split(',').some((n) => tail(n) === me);
+}
+
 /** Лимиты: null — можно; иначе причина. */
 export async function waOtpLimit(phone: string): Promise<null | { reason: 'phone_hour' | 'daily'; retryAfter?: number }> {
   const hourAgo = new Date(Date.now() - 3600_000);
-  const perPhone = await prisma.shopWaOtpSend.findMany({ where: { phone, createdAt: { gte: hourAgo } }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
+  const perPhone = waOtpNoLimit(phone)
+    ? []
+    : await prisma.shopWaOtpSend.findMany({ where: { phone, createdAt: { gte: hourAgo } }, orderBy: { createdAt: 'asc' }, select: { createdAt: true } });
   if (perPhone.length >= WA_OTP_PER_PHONE_HOUR) {
     const retryAfter = Math.max(1, Math.ceil((perPhone[0].createdAt.getTime() + 3600_000 - Date.now()) / 1000));
     return { reason: 'phone_hour', retryAfter };

@@ -15,6 +15,7 @@ export const SERVICE_KEYS = [
   { name: 'WHATSAPP_APP_SECRET', label: 'WhatsApp — секрет приложения Meta (My Market Login)', hint: 'developers.facebook.com → My Market Login → Настройки → Основное → Секрет приложения' },
   { name: 'WHATSAPP_TOKEN', label: 'WhatsApp — постоянный токен (ответ «Вы вошли», коды входа)', hint: 'business.facebook.com → Настройки → Системные пользователи → Создать токен' },
   { name: 'WHATSAPP_OTP_DAILY_LIMIT', label: 'WhatsApp — лимит кодов входа в сутки (защита от трат)', hint: 'число, по умолчанию 200; 0 — коды в WhatsApp выключены' },
+  { name: 'WA_OTP_NO_LIMIT', label: 'WhatsApp — номера без лимита «3 кода в час»', hint: 'цифрами через запятую, например 77772761813 (владелец — проверять вход). Суточный лимит на всех остаётся' },
   { name: 'SHOP_CONTACT_PHONE', label: 'My Market — телефон «Связаться с нами» (кнопка «Позвонить» в приложении)', hint: 'цифрами, например 77772761813' },
   { name: 'SHOP_CONTACT_WHATSAPP', label: 'My Market — WhatsApp «Связаться с нами» (кнопка «Написать в WhatsApp»)', hint: 'цифрами, например 77772761813; пусто — тот же, что телефон' },
   { name: 'DGIS_API_KEY', label: '2ГИС — подсказки адреса, точка на карте, маршрут в накладной', hint: 'platform.2gis.ru → Ключи → ключ с доступом к Suggest, Geocoder и MapGL' },
