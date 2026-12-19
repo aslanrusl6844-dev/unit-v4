@@ -40,6 +40,7 @@
       <button class="nav-item" data-page="searchstats"><i class="ni">🔎</i>Аналитика запросов</button>
       <button class="nav-item" data-page="ads"><i class="ni">📣</i>Реклама</button>
       <button class="nav-item" data-page="demping"><i class="ni">🔥</i>Демпинг</button>
+      <button class="nav-item" data-page="oztransfer"><i class="ni">⇄</i>Перенос Ozon</button>
 
       <div class="nav-group-label">Система</div>
       <button class="nav-item" data-page="notifications"><i class="ni">🔔</i>Уведомления</button>
@@ -1643,6 +1644,12 @@
         </div>
       </section>
 
+      <!-- ============ ПЕРЕНОС ТОВАРОВ OZON ============ -->
+      <section class="page" id="page-oztransfer" hidden>
+        <div class="page__head"><h1>Перенос товаров Ozon</h1><p>Копируем карточки из одного кабинета Ozon в другой через API: фото, видео, описание, характеристики, цены и остатки FBS. Отзывы не переносятся.</p></div>
+        <div id="oztRoot"></div>
+      </section>
+
       <!-- ============ ДЕМПИНГ ============ -->
       <section class="page" id="page-demping" hidden>
         <div class="page__head"><h1>Демпинг</h1><p>Автоматическое снижение цены на Kaspi по выбранной стратегии, с защитой минимальной цены.</p></div>
@@ -2085,5 +2092,6 @@
 <script src="/showcases.js"></script>
 <script src="/clothesWorld.js"></script>
 <script src="/beautyShelf.js"></script>
+<script src="/ozonTransfer.js"></script>
 </body>
 </html>
