@@ -11871,11 +11871,41 @@ async function wsShipLoad() {
   const tbody = document.querySelector('#wsShipTable tbody');
   tbody.innerHTML = '<tr><td colspan="7" style="color:var(--text-faint)">Загрузка…</td></tr>';
   try {
+    wsShipPayoutsLoad(from, to);
     wsShipData = await api(`/ozon-fbo/shipped?${qs({ from, to })}`);
     wsShipLimit.days = 10; wsShipLimit.items = 10;
     wsShipRender();
   } catch (err) {
     tbody.innerHTML = `<tr><td colspan="7" style="color:var(--loss)">Не удалось загрузить: ${wsEsc(err.message)}</td></tr>`;
+  }
+}
+
+// Выплаты Ozon за те же даты: сколько выплачено и сколько Ozon ещё должен (по кабинетам).
+async function wsShipPayoutsLoad(from, to) {
+  const el = document.getElementById('wsShipPayouts');
+  if (!el) return;
+  el.innerHTML = '<span style="color:var(--text-faint)">Выплаты Ozon: загрузка…</span>';
+  try {
+    const d = await api(`/ozon-fbo/payouts?${qs({ from, to })}`);
+    const ddmm = (s) => (s ? `${s.slice(8, 10)}.${s.slice(5, 7)}` : '');
+    const cab = (c) => {
+      if (c.error) return `<div style="color:var(--loss)">${wsEsc(c.name || c.clientId)}: не удалось получить выплаты — ${wsEsc(c.error)}</div>`;
+      const list = c.payouts.map((p) => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${ddmm(p.begin)}–${ddmm(p.end)}</span><b>${fmtMoney(p.paid)}</b></div>`).join('');
+      return `<div style="margin-top:6px">
+        <div style="font-weight:600">${wsEsc(c.name || 'Кабинет ' + c.clientId)}</div>
+        Выплачено: <b style="color:var(--accent)">${fmtMoney(c.paid)}</b>${c.payouts.length ? ` <details style="display:inline"><summary style="display:inline;cursor:pointer;color:var(--text-muted)">${c.payouts.length} выпл. ▾</summary><div style="padding:4px 0 2px 10px;max-width:260px">${list}</div></details>` : ''}<br>
+        Ozon ещё должен: <b style="font-size:14px">${fmtMoney(c.owed)}</b><br>
+        <span style="color:var(--text-muted)">Долг Ozon на начало (${ddmm(c.periodFrom)}): ${fmtMoney(c.openingBalance)}</span>
+      </div>`;
+    };
+    const many = d.cabinets.filter((c) => !c.error).length > 1;
+    el.innerHTML = `<div style="border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:#FAFBFC">
+      <b>💸 Выплаты Ozon за период</b> <span style="font-size:11px;color:var(--text-faint)">по неделям Ozon (пн–вс)</span>
+      ${many ? `<div style="margin-top:4px">Всего выплачено: <b style="color:var(--accent)">${fmtMoney(d.total.paid)}</b> · Ozon ещё должен: <b>${fmtMoney(d.total.owed)}</b></div>` : ''}
+      ${d.cabinets.map(cab).join('')}
+    </div>`;
+  } catch (err) {
+    el.innerHTML = `<span style="color:var(--loss)">Выплаты Ozon: не удалось загрузить — ${wsEsc(err.message)}</span>`;
   }
 }
 
