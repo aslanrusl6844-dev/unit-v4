@@ -109,6 +109,7 @@ const PAGE_LOADERS = {
   searchstats: loadSearchStatsPage,
   ads: loadAdsPage,
   demping: loadDempingPage,
+  oztransfer: () => window.loadOzonTransferPage?.(),
   notifications: loadNotificationsPage,
   broadcast: loadBroadcastPage,
   cityimages: loadCityImagesPage,
