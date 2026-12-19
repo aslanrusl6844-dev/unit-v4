@@ -9,17 +9,20 @@
 
   const call = (path, body) => api(`/ozon-transfer${path}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
 
-  function shopCard(title, s, editable) {
+  function shopCard(title, s, side) {
     let body;
-    if (!s || !s.configured) body = `<div style="color:var(--text-muted)">${editable ? 'Не подключён' : 'Не подключён — добавьте Ozon в «Настройках»'}</div>`;
+    if (!s || !s.configured) body = `<div style="color:var(--text-muted)">Не подключён</div>`;
     else body = `<div style="padding:10px 12px;border-radius:8px;background:${s.ok ? '#EAF7EF' : '#FDECEC'}">
         <b style="font-size:15px">${esc(s.name || '—')}</b><br>
-        <span style="font-size:12.5px;color:var(--text-muted)">Client-Id ${esc(s.clientId)} · товаров: ${fmt(s.total)} · складов FBS: ${(s.warehouses || []).length}</span>
+        <span style="font-size:12.5px;color:var(--text-muted)">Client-Id ${esc(s.clientId)} · товаров: ${fmt(s.total)} · складов FBS: ${(s.warehouses || []).length}${side === 'source' && !s.custom ? ' · магазин из «Настроек»' : ''}</span>
         ${s.error ? `<div style="color:#DC2626;font-size:12.5px;margin-top:4px">${esc(s.error)}</div>` : ''}</div>`;
-    const form = editable ? `<form id="oztTargetForm" style="display:flex;flex-direction:column;gap:6px;margin-top:10px">
-        <input name="clientId" placeholder="Client-Id (Seller ID), например 6351066" value="${esc(s?.clientId || '')}" inputmode="numeric" />
-        <input name="apiKey" type="password" placeholder="${s?.configured ? 'Api-Key сохранён ' + esc(s.apiKeyMasked || '') + ' — оставьте пустым' : 'Api-Key (Настройки → Seller API, роль «Администратор»)'}" autocomplete="off" />
-        <button class="btn btn--ghost" type="submit">Сохранить и проверить</button></form>` : '';
+    const example = side === 'source' ? '3633837' : '6351066';
+    // autocomplete="new-password" — чтобы браузер не подставлял сюда сохранённый пароль админки
+    const form = `<form data-ozt-side="${side}" autocomplete="off" style="display:flex;flex-direction:column;gap:6px;margin-top:10px">
+        <input name="ozt-client-${side}" placeholder="Client-Id (Seller ID), например ${example}" value="${esc(s?.clientId || '')}" inputmode="numeric" autocomplete="off" />
+        <input name="ozt-key-${side}" type="password" placeholder="${s?.configured ? 'Api-Key сохранён ' + esc(s.apiKeyMasked || '') + ' — оставьте пустым, если тот же кабинет' : 'Api-Key (Настройки → Seller API, роль «Администратор»)'}" autocomplete="new-password" />
+        <button class="btn btn--ghost" type="submit">Сохранить и проверить</button>
+        ${side === 'source' && s?.custom ? '<button class="btn btn--ghost" type="button" data-ozt-reset style="font-size:12px">↺ Взять магазин из «Настроек»</button>' : ''}</form>`;
     return `<div class="panel" style="flex:1;min-width:280px;margin:0"><div class="panel__head"><h2>${title}</h2></div>${body}${form}</div>`;
   }
 
@@ -29,7 +32,7 @@
     const job = s.job;
     const bothOk = s.source?.ok && s.target?.ok;
     const p = st.preview;
-    let html = `<div style="display:flex;gap:14px;align-items:stretch;flex-wrap:wrap">${shopCard('Откуда', s.source, false)}<div style="display:flex;align-items:center;font-size:28px;color:#005BFF">→</div>${shopCard('Куда', s.target, true)}</div>`;
+    let html = `<style>#oztRoot .btn:disabled{opacity:.45;cursor:default}</style><div style="display:flex;gap:14px;align-items:stretch;flex-wrap:wrap">${shopCard('Откуда', s.source, 'source')}<div style="display:flex;align-items:center;font-size:28px;color:#005BFF">→</div>${shopCard('Куда', s.target, 'target')}</div>`;
     if (st.msg) html += `<div class="panel" style="margin-top:12px;background:#FFF7E0;border-color:#F3D98B">${st.msg}</div>`;
 
     html += `<div class="panel" style="margin-top:14px"><div class="panel__head"><h2>Шаг 1–2. Пробный запуск и перенос</h2></div>
@@ -92,11 +95,20 @@
 
   function bind() {
     document.getElementById('oztOnlyActive')?.addEventListener('change', (e) => { st.onlyActive = e.target.checked; st.preview = null; render(); });
-    document.getElementById('oztTargetForm')?.addEventListener('submit', (e) => {
+    document.querySelectorAll('#oztRoot form[data-ozt-side]').forEach((form) => form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const f = new FormData(e.target);
-      guard(async () => { st.state = await call('/target', { clientId: f.get('clientId'), apiKey: f.get('apiKey') }); st.preview = null; st.msg = st.state.target?.ok ? `✅ Кабинет «${esc(st.state.target.name || '')}» подключён` : ''; });
-    });
+      const side = form.dataset.oztSide;
+      const f = new FormData(form);
+      guard(async () => {
+        st.state = await call(`/${side}`, { clientId: f.get(`ozt-client-${side}`), apiKey: f.get(`ozt-key-${side}`) });
+        st.preview = null; st.statuses = null;
+        const shop = st.state[side];
+        st.msg = shop?.ok ? `✅ «${esc(shop.name || '')}» подключён как «${side === 'source' ? 'Откуда' : 'Куда'}»` : '';
+      });
+    }));
+    document.querySelector('#oztRoot [data-ozt-reset]')?.addEventListener('click', () => guard(async () => {
+      st.state = await call('/source', { reset: true }); st.preview = null; st.statuses = null; st.msg = '«Откуда» — снова магазин из «Настроек»';
+    }));
     document.getElementById('oztPreviewBtn')?.addEventListener('click', () => guard(async () => { st.msg = 'Читаю карточки… это занимает до минуты.'; render(); st.preview = await call('/preview', { onlyActive: !!st.onlyActive }); st.msg = ''; }));
     document.getElementById('oztStartBtn')?.addEventListener('click', () => {
       const n = st.preview?.summary?.create || 0;

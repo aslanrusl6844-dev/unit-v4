@@ -22,6 +22,8 @@ export const SERVICE_KEYS = [
   { name: 'CLOUDFLARE_STREAM_TOKEN', label: 'Cloudflare Stream — эфиры, когда закончатся бесплатные минуты Agora', hint: 'dash.cloudflare.com → Мой профиль → API-токены → Создать токен с правом Stream: Edit' },
   { name: 'LIVE_ALERT_PHONE', label: 'Эфиры — телефон для пуша «бесплатные минуты заканчиваются»', hint: 'цифрами, по умолчанию 77772761813' },
   { name: 'LOGIN_TEST_CODES', label: 'Тестовый вход для проверяющих Google Play / App Store', hint: 'номер:код из 4 цифр, например 77000000001:4821 (несколько — через запятую). Заказы с этого номера — тестовые: без Telegram, оплаты и отчётов. Пусто — тестовый вход выключен' },
+  { name: 'OZON_TRANSFER_SOURCE_CLIENT_ID', label: 'Ozon — перенос товаров: Client-Id кабинета-источника', hint: 'Seller ID кабинета, ОТКУДА переносим. Пусто — берётся магазин из «Настроек». Удобнее вводить в разделе «⇄ Перенос Ozon»' },
+  { name: 'OZON_TRANSFER_SOURCE_API_KEY', label: 'Ozon — перенос товаров: Api-Key кабинета-источника', hint: 'кабинет-источник → Настройки → Seller API' },
   { name: 'OZON_TRANSFER_TARGET_CLIENT_ID', label: 'Ozon — перенос товаров: Client-Id кабинета-получателя', hint: 'Seller ID кабинета, КУДА переносим товары (например AQ JOL). Удобнее вводить в разделе «⇄ Перенос Ozon»' },
   { name: 'OZON_TRANSFER_TARGET_API_KEY', label: 'Ozon — перенос товаров: Api-Key кабинета-получателя', hint: 'кабинет-получатель → Настройки → Seller API → ключ с ролью «Администратор»' },
   { name: 'FRIEND_OZON_KEY', label: 'Ozon друга — Озон-бот (кнопка «🏪 Магазин»)', hint: 'Client-Id:Api-Key из кабинета Ozon Seller друга, через двоеточие', test: true },

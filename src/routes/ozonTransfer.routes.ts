@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { compareStatuses, copyPricesAndStocks, getJob, preview, saveTarget, startTransfer, transferState, zeroSourceStocks } from '../services/ozonTransfer.service';
+import { compareStatuses, copyPricesAndStocks, getJob, preview, saveShop, startTransfer, transferState, zeroSourceStocks } from '../services/ozonTransfer.service';
 
 /** Перенос товаров между кабинетами Ozon («⇄ Перенос Ozon» в админке). */
 export const ozonTransferRouter = Router();
@@ -9,7 +9,8 @@ const wrap = (fn: (req: any) => Promise<unknown>) => async (req: any, res: any) 
 };
 
 ozonTransferRouter.get('/state', wrap(() => transferState()));
-ozonTransferRouter.post('/target', wrap(async (req) => { await saveTarget(req.body?.clientId, req.body?.apiKey); return transferState(); }));
+ozonTransferRouter.post('/target', wrap(async (req) => { await saveShop('target', req.body?.clientId, req.body?.apiKey); return transferState(); }));
+ozonTransferRouter.post('/source', wrap(async (req) => { await saveShop('source', req.body?.clientId, req.body?.apiKey, Boolean(req.body?.reset)); return transferState(); }));
 ozonTransferRouter.post('/preview', wrap((req) => preview(Boolean(req.body?.onlyActive))));
 ozonTransferRouter.post('/start', wrap((req) => startTransfer(Boolean(req.body?.onlyActive))));
 ozonTransferRouter.get('/job', wrap(async () => getJob()));

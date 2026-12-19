@@ -46,28 +46,52 @@ const chunk = <T,>(a: T[], n: number) => { const out: T[][] = []; for (let i = 0
 
 // ---------- ключи ----------
 
+/** Откуда: ключи, вписанные на странице переноса, иначе магазин из «Настроек». */
 export async function sourceCreds(): Promise<OzCreds | null> {
+  const own = keyPair('OZON_TRANSFER_SOURCE_CLIENT_ID', 'OZON_TRANSFER_SOURCE_API_KEY');
+  return own ?? connectedStore();
+}
+
+async function connectedStore(): Promise<OzCreds | null> {
   const row = await prisma.ozonStore.findFirst({ orderBy: { updatedAt: 'desc' } }).catch(() => null);
   if (row?.clientId && row?.apiKey) return { clientId: row.clientId.trim(), apiKey: row.apiKey.trim() };
   if (process.env.OZON_CLIENT_ID && process.env.OZON_API_KEY) return { clientId: process.env.OZON_CLIENT_ID.trim(), apiKey: process.env.OZON_API_KEY.trim() };
   return null;
 }
 
-export function targetCreds(): OzCreds | null {
-  const clientId = (process.env.OZON_TRANSFER_TARGET_CLIENT_ID ?? '').trim();
-  const apiKey = (process.env.OZON_TRANSFER_TARGET_API_KEY ?? '').trim();
+function keyPair(idName: string, keyName: string): OzCreds | null {
+  const clientId = (process.env[idName] ?? '').trim();
+  const apiKey = (process.env[keyName] ?? '').trim();
   return clientId && apiKey ? { clientId, apiKey } : null;
 }
 
-export async function saveTarget(clientIdRaw: unknown, apiKeyRaw: unknown) {
+export function targetCreds(): OzCreds | null {
+  return keyPair('OZON_TRANSFER_TARGET_CLIENT_ID', 'OZON_TRANSFER_TARGET_API_KEY');
+}
+
+const bad = (msg: string) => Object.assign(new Error(msg), { status: 400 });
+
+/** Сохранить кабинет «откуда» или «куда». Пустой Api-Key — оставить прежний. reset — «откуда» снова из «Настроек». */
+export async function saveShop(side: 'source' | 'target', clientIdRaw: unknown, apiKeyRaw: unknown, reset = false) {
+  const pre = side === 'source' ? 'OZON_TRANSFER_SOURCE' : 'OZON_TRANSFER_TARGET';
+  if (reset) {
+    await saveServiceKey(`${pre}_CLIENT_ID` as any, '');
+    await saveServiceKey(`${pre}_API_KEY` as any, '');
+    return;
+  }
   const clientId = String(clientIdRaw ?? '').trim();
   const apiKey = String(apiKeyRaw ?? '').trim();
-  if (!/^\d+$/.test(clientId)) throw Object.assign(new Error('Client-Id — только цифры (Seller ID кабинета-получателя)'), { status: 400 });
-  const src = await sourceCreds();
-  if (src && src.clientId === clientId) throw Object.assign(new Error('Это тот же кабинет, откуда переносим. Укажите другой Client-Id'), { status: 400 });
-  await saveServiceKey('OZON_TRANSFER_TARGET_CLIENT_ID', clientId);
-  if (apiKey) await saveServiceKey('OZON_TRANSFER_TARGET_API_KEY', apiKey);
+  if (!/^\d+$/.test(clientId)) throw bad('Client-Id — только цифры (Seller ID кабинета)');
+  const other = side === 'source' ? targetCreds() : await sourceCreds();
+  if (other && other.clientId === clientId) throw bad(side === 'source' ? 'Это тот же кабинет, что и «Куда». Укажите другой Client-Id' : 'Это тот же кабинет, откуда переносим. Укажите другой Client-Id');
+  const prevId = (process.env[`${pre}_CLIENT_ID`] ?? '').trim();
+  if (!apiKey && prevId !== clientId) throw bad('Вставьте Api-Key этого кабинета (Настройки → Seller API)');
+  await saveServiceKey(`${pre}_CLIENT_ID` as any, clientId);
+  if (apiKey) await saveServiceKey(`${pre}_API_KEY` as any, apiKey);
 }
+
+/** Для старого вызова. */
+export const saveTarget = (clientId: unknown, apiKey: unknown) => saveShop('target', clientId, apiKey);
 
 // ---------- информация о кабинетах ----------
 
@@ -93,6 +117,7 @@ async function shopInfo(creds: OzCreds | null) {
 
 export async function transferState() {
   const [source, target] = await Promise.all([sourceCreds().then(shopInfo), Promise.resolve(targetCreds()).then(shopInfo)]);
+  (source as any).custom = Boolean(keyPair('OZON_TRANSFER_SOURCE_CLIENT_ID', 'OZON_TRANSFER_SOURCE_API_KEY'));
   return { source, target, job: publicJob() };
 }
 
@@ -201,7 +226,7 @@ export function classify(p: Pick<SrcProduct, 'archived' | 'status' | 'fbo' | 'er
 export async function preview(onlyActive: boolean) {
   const src = await sourceCreds();
   const dst = targetCreds();
-  if (!src) throw Object.assign(new Error('Нет кабинета-источника: подключите Ozon в «Настройках»'), { status: 400 });
+  if (!src) throw Object.assign(new Error('Укажите Client-Id и Api-Key кабинета «Откуда»'), { status: 400 });
   if (!dst) throw Object.assign(new Error('Укажите Client-Id и Api-Key кабинета-получателя'), { status: 400 });
   const [products, targetList] = await Promise.all([readCatalog(src, true), listAll(ozonPoster(dst))]);
   const have = new Set(targetList.map((x) => String(x.offer_id)));
