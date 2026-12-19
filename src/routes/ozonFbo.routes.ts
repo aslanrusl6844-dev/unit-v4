@@ -3,6 +3,7 @@ import { ozonClient } from '../integrations/ozon.client';
 import { almatyStartOfDay, almatyEndOfDay } from '../utils/timezone';
 import { prisma } from '../db/prisma';
 import { getTaxRatePct } from '../handlers/taxSettings';
+import { ozonPayouts } from '../services/ozonCashflow.service';
 
 export const ozonFboRouter = Router();
 
@@ -148,6 +149,16 @@ export function ozonShipDate(o: { orderDate: Date; rawData?: unknown }): Date {
  * штук, закуп (себестоимость), продажа, расходы Ozon (комиссия, логистика, последняя миля, эквайринг), налог, чистая прибыль.
  * Если Ozon ещё не начислил комиссию (заказ в доставке) — расходы оцениваем по тарифам из карточки товара (помечено «≈»).
  */
+/** GET /api/ozon-fbo/payouts?from=&to= — выплаты Ozon и сколько Ozon ещё должен, по кабинетам. */
+ozonFboRouter.get('/payouts', async (req, res) => {
+  try {
+    const { from, to } = req.query as Record<string, string>;
+    res.json(await ozonPayouts(String(from ?? ''), String(to ?? '')));
+  } catch (err: any) {
+    res.status(err?.status ?? 500).json({ error: msg(err) });
+  }
+});
+
 ozonFboRouter.get('/shipped', async (req, res) => {
   try {
     const { from, to } = req.query as Record<string, string>;
