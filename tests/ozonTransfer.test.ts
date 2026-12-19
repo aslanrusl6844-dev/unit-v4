@@ -56,3 +56,9 @@ test('перенос Ozon: «Не продаётся» не считается �
   assert.equal(isOnSale('Не продаётся'), false);
   assert.equal(isOnSale(''), false);
 });
+
+test('перенос Ozon: Client-Id только цифрами — и для «Откуда», и для «Куда»', async () => {
+  const { saveShop } = await import('../src/services/ozonTransfer.service');
+  await assert.rejects(saveShop('source', 'ABC Market', 'key'), /только цифры/);
+  await assert.rejects(saveShop('target', '', 'key'), /только цифры/);
+});
