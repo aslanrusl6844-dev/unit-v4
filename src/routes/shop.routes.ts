@@ -538,7 +538,8 @@ shopRouter.get('/products/:sku/reviews', async (req, res) => {
     // записи, сохранённые кем угодно в любом формате, не потерялись).
     const product = await prisma.product.findFirst({ where: { OR: [{ sku: param }, { shopArticle: param }] } });
     const skuCandidates = Array.from(new Set([param, product?.sku, product?.shopArticle].filter((s): s is string => !!s)));
-    const reviews = await prisma.shopReview.findMany({ where: { sku: { in: skuCandidates } }, orderBy: { date: 'desc' } });
+    // Закреплённые продавцом — первыми (как в Ozon), дальше новые сверху.
+    const reviews = await prisma.shopReview.findMany({ where: { sku: { in: skuCandidates } }, orderBy: [{ pinned: 'desc' }, { pinnedAt: 'desc' }, { date: 'desc' }] });
     // Лайки «полезный отзыв»: число у каждого и liked — лайкнул ли этот покупатель (?phone=).
     const ids = reviews.map((r) => r.id);
     const myPhone = normalizePhone(String(req.query.phone ?? ''));
@@ -562,7 +563,7 @@ shopRouter.get('/products/:sku/reviews', async (req, res) => {
       } catch {
         photos = [];
       }
-      const { authorPhone: _hidden, reports: _reports, ...rest } = r as any;
+      const { authorPhone: _hidden, reports: _reports, pinnedAt: _pinnedAt, ...rest } = r as any;
       return { ...rest, photos, likes: likeCounts.get(r.id) ?? 0, liked: mine.has(r.id) };
     }));
   } catch (err: any) {

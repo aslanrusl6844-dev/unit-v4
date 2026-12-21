@@ -559,6 +559,12 @@ model ShopReview {
   photos      String?  // JSON-массив https-URL с нашего Vercel Blob, до 5 штук; null у старых отзывов
   video       String?  // https-URL видео отзыва (до 60 с) с нашего Blob; null — без видео
   reports     Int      @default(0) // сколько раз покупатели пожаловались — видно в админке
+  // Закреплённый отзыв показывается первым на карточке товара (как в Ozon).
+  pinned      Boolean   @default(false)
+  pinnedAt    DateTime?
+  // Ответ продавца «My Market» под отзывом.
+  reply       String?
+  replyAt     DateTime?
 
   @@index([sku])
 }

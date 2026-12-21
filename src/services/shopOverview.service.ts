@@ -116,3 +116,111 @@ export async function funnelOverview(from: string, to: string) {
     stock: { active, noStock },
   };
 }
+
+// ---------------------------------------------------------------- Заказы
+const almatyDayStart = (now = new Date()) => {
+  const t = new Date(now.getTime() + 5 * 3600_000);
+  return new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()) - 5 * 3600_000);
+};
+const isAlmaty = (city: string | null | undefined) => /алмат|almaty/i.test(String(city ?? ''));
+
+/** Сводка для вкладки «Заказы»: что собрать, кто везёт, что сегодня выдано, что ждёт в Дворе. */
+export async function ordersOverview(now = new Date()) {
+  const day = almatyDayStart(now);
+  const [active, deliveredToday, cancelledToday, yard] = await Promise.all([
+    prisma.shopOrder.findMany({ where: { archived: false, status: { in: ['pending_payment', 'paid', 'picked', 'in_transit'] }, ...notTest }, select: { status: true, total: true, city: true, createdAt: true, paidAt: true, courierId: true } }),
+    prisma.shopOrder.findMany({ where: { status: 'delivered', deliveredAt: { gte: day }, ...notTest }, select: { total: true } }),
+    prisma.shopOrder.count({ where: { status: 'cancelled', updatedAt: { gte: day }, ...notTest } }),
+    prisma.yardOrder.groupBy({ by: ['status'], where: { archived: false, status: { in: ['waiting_payment', 'paid', 'accepted', 'at_door'] } }, _count: { status: true } }),
+  ]);
+  const by = (s: string) => active.filter((o) => o.status === s);
+  const paid = by('paid');
+  const oldestPaid = paid.reduce<Date | null>((m, o) => { const t = o.paidAt ?? o.createdAt; return !m || t < m ? t : m; }, null);
+  const yardCount = (s: string) => (yard as Array<{ status: string; _count: { status: number } }>).find((g) => g.status === s)?._count.status ?? 0;
+  return {
+    waitingPayment: { count: by('pending_payment').length, sum: Math.round(by('pending_payment').reduce((a, o) => a + o.total, 0)) },
+    toAssemble: { count: paid.length, almaty: paid.filter((o) => isAlmaty(o.city)).length, other: paid.filter((o) => !isAlmaty(o.city)).length, oldestHours: oldestPaid ? Math.floor((now.getTime() - oldestPaid.getTime()) / 3600_000) : null },
+    picked: by('picked').length,
+    inTransit: by('in_transit').length,
+    couriersBusy: new Set(active.filter((o) => (o.status === 'picked' || o.status === 'in_transit') && o.courierId).map((o) => o.courierId)).size,
+    deliveredToday: { count: deliveredToday.length, sum: Math.round(deliveredToday.reduce((a, o) => a + o.total, 0)) },
+    cancelledToday,
+    yard: { waitingPayment: yardCount('waiting_payment'), toAccept: yardCount('paid'), inWork: yardCount('accepted') + yardCount('at_door') },
+  };
+}
+
+// ---------------------------------------------------------------- Отзывы и вопросы
+const parsePhotos = (s: string | null) => { try { const a = s ? JSON.parse(s) : []; return Array.isArray(a) ? a : []; } catch { return []; } };
+
+/** Сводка «Отзывы и вопросы»: оценки, распределение, о чём пишут, товары с низкой оценкой, лента отзывов, вопросы. */
+export async function reviewsOverview(days = 30, now = new Date()) {
+  const since = new Date(now.getTime() - days * 86400_000);
+  const [reviews, questions] = await Promise.all([
+    prisma.shopReview.findMany({ orderBy: [{ pinned: 'desc' }, { date: 'desc' }], take: 2000 }),
+    prisma.shopQuestion.findMany({ where: { hidden: false }, select: { createdAt: true, answeredAt: true, answeredBy: true } }),
+  ]);
+  const skus = Array.from(new Set(reviews.map((r) => r.sku)));
+  const products = skus.length ? await prisma.product.findMany({ where: { OR: [{ sku: { in: skus } }, { shopArticle: { in: skus } }] }, select: { sku: true, name: true, shopArticle: true, images: true } }) : [];
+  const nameOf = new Map<string, { name: string; image: string | null }>();
+  for (const p of products) {
+    let img: string | null = null;
+    try { const a = p.images ? JSON.parse(p.images) : []; img = Array.isArray(a) && a.length ? String(a[0]) : null; } catch { img = null; }
+    const v = { name: p.name, image: img };
+    nameOf.set(p.sku, v); if (p.shopArticle) nameOf.set(p.shopArticle, v);
+  }
+
+  const dist = [0, 0, 0, 0, 0];
+  for (const r of reviews) if (r.rating >= 1 && r.rating <= 5) dist[r.rating - 1] += 1;
+  const avg = reviews.length ? Math.round((reviews.reduce((a, r) => a + r.rating, 0) / reviews.length) * 10) / 10 : null;
+  const recent = reviews.filter((r) => r.date >= since);
+
+  const tagCount = new Map<string, number>();
+  for (const r of reviews) for (const t of String(r.tags ?? '').split(',').map((x) => x.trim()).filter(Boolean)) tagCount.set(t, (tagCount.get(t) ?? 0) + 1);
+  const tags = [...tagCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([tag, count]) => ({ tag, count }));
+
+  const perProduct = new Map<string, { sku: string; sum: number; n: number }>();
+  for (const r of reviews) {
+    const key = nameOf.get(r.sku)?.name ?? r.sku;
+    const e = perProduct.get(key) ?? { sku: r.sku, sum: 0, n: 0 };
+    e.sum += r.rating; e.n += 1; perProduct.set(key, e);
+  }
+  const lowProducts = [...perProduct.entries()].map(([name, e]) => ({ name, sku: e.sku, avg: Math.round((e.sum / e.n) * 10) / 10, count: e.n }))
+    .filter((p) => p.avg < 4).sort((a, b) => a.avg - b.avg || b.count - a.count).slice(0, 8);
+
+  const answered = questions.filter((q) => q.answeredAt);
+  const mins = answered.map((q) => (q.answeredAt!.getTime() - q.createdAt.getTime()) / 60000).filter((m) => m >= 0).sort((a, b) => a - b);
+  const median = mins.length ? Math.round(mins[Math.floor(mins.length / 2)]) : null;
+
+  return {
+    days,
+    rating: { avg, count: reviews.length, dist: dist.reverse(), recent: recent.length, withPhotos: reviews.filter((r) => parsePhotos(r.photos).length || r.video).length, reported: reviews.filter((r) => r.reports > 0).length, replied: reviews.filter((r) => r.reply).length, pinned: reviews.filter((r) => r.pinned).length },
+    tags,
+    lowProducts,
+    questions: { total: questions.length, unanswered: questions.length - answered.length, byAi: answered.filter((q) => q.answeredBy === 'ai').length, byAdmin: answered.filter((q) => q.answeredBy !== 'ai').length, medianMinutes: median },
+    reviews: reviews.slice(0, 200).map((r) => ({
+      id: r.id, sku: r.sku, productName: nameOf.get(r.sku)?.name ?? r.sku, productImage: nameOf.get(r.sku)?.image ?? null,
+      name: r.name, rating: r.rating, text: r.text, textPros: r.textPros, textCons: r.textCons, date: r.date,
+      photos: parsePhotos(r.photos), video: r.video, reports: r.reports, pinned: r.pinned, reply: r.reply, replyAt: r.replyAt,
+    })),
+  };
+}
+
+/** Закрепить / открепить отзыв. На одном товаре — не больше 3 закреплённых (как в Ozon: лучшие сверху). */
+export async function pinReview(id: string, pinned: boolean) {
+  const r = await prisma.shopReview.findUnique({ where: { id } });
+  if (!r) throw Object.assign(new Error('Отзыв не найден'), { status: 404 });
+  if (pinned && !r.pinned) {
+    const already = await prisma.shopReview.count({ where: { sku: r.sku, pinned: true } });
+    if (already >= 3) throw Object.assign(new Error('На этом товаре уже 3 закреплённых отзыва — сначала открепите один'), { status: 409 });
+  }
+  return prisma.shopReview.update({ where: { id }, data: { pinned, pinnedAt: pinned ? new Date() : null } });
+}
+
+/** Ответ продавца под отзывом; пустой текст — убрать ответ. */
+export async function replyReview(id: string, text: string) {
+  const t = String(text ?? '').trim();
+  if (t.length > 1000) throw Object.assign(new Error('Ответ длиннее 1000 символов'), { status: 400 });
+  const r = await prisma.shopReview.findUnique({ where: { id } });
+  if (!r) throw Object.assign(new Error('Отзыв не найден'), { status: 404 });
+  return prisma.shopReview.update({ where: { id }, data: { reply: t || null, replyAt: t ? new Date() : null } });
+}
