@@ -1653,3 +1653,27 @@ model WaMessage {
   @@index([phone, createdAt])
   @@index([createdAt])
 }
+
+// Профиль покупателя в аккаунте: вошёл с любого телефона по своему номеру — данные и фото на месте.
+model ShopCustomerProfile {
+  phone     String   @id // 7XXXXXXXXXX
+  firstName String?
+  lastName  String?
+  email     String?
+  birthDate String?  // ДД.ММ.ГГГГ, как вводит приложение
+  gender    String?  // MALE | FEMALE | UNSET
+  avatarUrl String?
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+// Токен входа покупателя (выдаётся после кода / WhatsApp). В базе — только SHA-256.
+model ShopCustomerSession {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique
+  phone      String
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  expiresAt  DateTime
+
+  @@index([phone])
+}
