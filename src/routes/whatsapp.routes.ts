@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { logger } from '../utils/logger';
 import { handleWaWebhook, waSignatureOk } from '../services/whatsappLogin.service';
+import { recordWaWebhook } from '../services/waChat.service';
 
 /**
  * Вебхук WhatsApp (Meta Cloud API) для входа покупателей.
@@ -34,6 +35,12 @@ whatsappRouter.post('/webhook', async (req: any, res) => {
     return res.sendStatus(401);
   }
   // Meta ждёт быстрый 200; разбор короткий (несколько запросов к базе).
+  // Сначала — в чат админки (своя защита от ошибок: вход по WhatsApp не должен из-за чата ломаться).
+  try {
+    await recordWaWebhook(req.body);
+  } catch (err: any) {
+    logger.error({ err: String(err?.message ?? err) }, '[WaChat] не сохранили сообщение');
+  }
   try {
     const r = await handleWaWebhook(req.body);
     if (r.confirmed || r.ignored) logger.info(r, '[WaLogin] вебхук обработан');

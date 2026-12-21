@@ -1628,3 +1628,26 @@ model StaffSession {
 
   @@index([staffId])
 }
+
+// Чат WhatsApp в админке (номер My Market). Входящие пишет вебхук Meta, исходящие — админка.
+// system = служебные (коды входа «Мой код входа в My Market: 1234») — в чате не показываем.
+model WaMessage {
+  id        String    @id @default(cuid())
+  waId      String?   @unique // id сообщения у Meta (wamid…) — для статусов и от дублей
+  phone     String    // 7XXXXXXXXXX собеседника
+  name      String?   // имя из профиля WhatsApp (только у входящих)
+  direction String    // "in" | "out"
+  kind      String    @default("text") // text | image | document | audio | video | sticker | location | other
+  text      String?
+  mediaId   String?   // id файла у Meta — показываем через /api/wa-chat/media/:id
+  mimeType  String?
+  status    String?   // исходящие: sent | delivered | read | failed
+  error     String?
+  sentBy    String?   // кто ответил из админки
+  system    Boolean   @default(false)
+  readAt    DateTime? // входящее прочитано в админке
+  createdAt DateTime  @default(now())
+
+  @@index([phone, createdAt])
+  @@index([createdAt])
+}
