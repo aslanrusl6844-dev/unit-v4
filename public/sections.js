@@ -512,6 +512,160 @@
     if (b.dataset.vper && document.getElementById('mmFunnelOverview')?.contains(b)) { fun.period = b.dataset.vper; fun.data = null; loadFunnelOverview(true); }
   });
 
+  // ------------------------------------------------------------ Заказы (как «Заказы FBS» Ozon)
+  const ORD_CARDS = [
+    ['pending_payment', 'Ожидают оплаты', '#F08C00'], ['paid', 'Ожидают сборки', '#005BFF'], ['picked', 'Курьер забрал', '#7A3FF2'],
+    ['in_transit', 'В пути', '#7A3FF2'], ['delivered', 'Выданы', '#10893E'], ['cancelled', 'Отменены', '#C21A3E'], ['', 'Все', '#070707'], ['archived', 'Архив', '#5B6878'],
+  ];
+  const ORD_ST = { pending_payment: 'Ожидает оплаты', paid: 'Оплачен', picked: 'Курьер забрал', in_transit: 'В пути', delivered: 'Выдан', cancelled: 'Отменён' };
+  const plural = (n, one, few, many) => { const a = Math.abs(n) % 100, b = a % 10; return a > 10 && a < 20 ? many : b === 1 ? one : b >= 2 && b <= 4 ? few : many; };
+  const zak = (n) => plural(n, 'заказ', 'заказа', 'заказов');
+  let ord = { data: null, counts: {} };
+  function renderOrdersOverview() {
+    const box = boxIn('mmOrdersOverview', 'mymarketOrdersTab'); if (!box) return;
+    const o = ord.data;
+    const cur = (typeof mmOrdersActiveTab === 'function' ? mmOrdersActiveTab() : '') || '';
+    const cnt = (k) => (k === 'delivered' ? (o ? o.deliveredToday.count : 0) : k === '' || k === 'archived' ? null : ord.counts[k] ?? 0);
+    const assemble = o && o.toAssemble.count
+      ? `<div class="ozalert"><span style="font-size:20px">📦</span><div style="flex:1"><b>Соберите ${fmt(o.toAssemble.count)} ${zak(o.toAssemble.count)}</b>
+          <div style="font-size:13px;color:var(--text-muted)">Алматы — ${fmt(o.toAssemble.almaty)} (курьер), другие города — ${fmt(o.toAssemble.other)} (машина)${o.toAssemble.oldestHours != null ? ` · самый старый ждёт ${fmt(o.toAssemble.oldestHours)} ч` : ''}</div></div>
+          <button class="btn" data-ocard="paid">Показать</button></div>`
+      : o ? '<div class="ozalert ozalert--ok"><span style="font-size:20px">✅</span><div style="flex:1"><b>Все оплаченные заказы собраны</b></div></div>' : '';
+    box.innerHTML = `
+      <div class="panel" style="display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+        <div><b style="font-size:18px">Заказы My Market</b><div style="font-size:13px;color:var(--text-muted)">${o ? `Сегодня выдано ${fmt(o.deliveredToday.count)} на ${money(o.deliveredToday.sum)}${o.cancelledToday ? ` · отменено ${fmt(o.cancelledToday)}` : ''}` : 'Считаем…'}</div></div>
+        <button class="btn btn--ghost" data-ocsv="1">⬇ Скачать CSV</button>
+      </div>
+      ${assemble}
+      ${o ? `<div class="ozgrid2" style="margin-bottom:12px">
+        <div class="ozalert ozalert--soft"><span style="font-size:20px">🛵</span><div style="flex:1"><b>Курьеры везут: ${fmt(o.picked + o.inTransit)} ${zak(o.picked + o.inTransit)}</b><div style="font-size:13px;color:var(--text-muted)">курьеров в работе: ${fmt(o.couriersBusy)}</div></div><button class="btn btn--ghost" data-nav="couriers">Курьеры</button></div>
+        <div class="ozalert ozalert--soft"><span style="font-size:20px">🏪</span><div style="flex:1"><b>Двор: ${fmt(o.yard.toAccept)} ${zak(o.yard.toAccept)} ${o.yard.toAccept === 1 ? 'ждёт' : 'ждут'} магазин</b><div style="font-size:13px;color:var(--text-muted)">в работе ${fmt(o.yard.inWork)} · ждут оплаты ${fmt(o.yard.waitingPayment)}</div></div><button class="btn btn--ghost" data-nav="yard">Двор</button></div>
+      </div>` : ''}
+      <div class="ozcards">${ORD_CARDS.map(([k, l, c]) => {
+        const n = cnt(k);
+        return `<button class="ozcard ${cur === k ? 'on' : ''}" data-ocard="${k}" style="--c:${c}"><span>${esc(l)}${k === 'delivered' ? ' сегодня' : ''}</span><b>${n == null ? '→' : fmt(n)}</b>${k === 'pending_payment' && o ? `<small>${money(o.waitingPayment.sum)}</small>` : ''}</button>`;
+      }).join('')}</div>`;
+  }
+  async function loadOrdersOverview() {
+    if (!shellOn()) return;
+    renderOrdersOverview();
+    const [o, c] = await Promise.all([api('/shop-admin/overview/orders').catch(() => null), api('/shop-admin/orders/status-counts').catch(() => ({}))]);
+    ord = { data: o, counts: c || {} };
+    renderOrdersOverview();
+  }
+  function ordersCsv() {
+    const list = (typeof myMarketOrdersCache !== 'undefined' ? myMarketOrdersCache : []) || [];
+    const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const head = ['Номер', 'Дата', 'Статус', 'Покупатель', 'Телефон', 'Город', 'Адрес', 'Товары', 'Сумма'];
+    const rows = list.map((o) => [o.number, new Date(o.createdAt).toLocaleString('ru-RU'), ORD_ST[o.status] || o.status, o.customerName, o.phone, o.city,
+      [o.street, o.house, o.apartment ? 'кв. ' + o.apartment : ''].filter(Boolean).join(', '),
+      (o.items || []).map((i) => `${i.name} × ${i.quantity}`).join('; '), Math.round(o.total)]);
+    const csv = '\ufeff' + [head, ...rows].map((r) => r.map(q).join(';')).join('\r\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `zakazy-mymarket-${ymd(almatyNow())}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  document.addEventListener('click', (e) => {
+    const box = document.getElementById('mmOrdersOverview');
+    const b = e.target.closest('button'); if (!b || !box || !box.contains(b)) return;
+    if (b.dataset.ocard != null) document.querySelector(`#mymarketOrderStatusTabs button[data-status="${b.dataset.ocard}"]`)?.click();
+    if (b.dataset.ocsv) ordersCsv();
+  });
+
+  // ------------------------------------------------------------ Отзывы и вопросы (как в Ozon)
+  let rev = { days: 30, data: null, filter: 'all', open: null, err: '' };
+  const stars = (n) => `<span class="ozstars">${'★'.repeat(n)}<i>${'★'.repeat(5 - n)}</i></span>`;
+  const REV_FILTERS = [['all', 'Все'], ['noreply', 'Без ответа'], ['photos', 'С фото'], ['low', '1–3 ★'], ['reported', 'С жалобами'], ['pinned', 'Закреплённые']];
+  function revList() {
+    const all = rev.data?.reviews || [];
+    const f = rev.filter;
+    return all.filter((r) => f === 'all' || (f === 'noreply' && !r.reply) || (f === 'photos' && (r.photos.length || r.video)) || (f === 'low' && r.rating <= 3) || (f === 'reported' && r.reports > 0) || (f === 'pinned' && r.pinned));
+  }
+  function renderReviews() {
+    const page = document.getElementById('page-reviews'); if (!page) return;
+    let box = document.getElementById('mmReviewsOverview');
+    if (!box) { box = document.createElement('div'); box.id = 'mmReviewsOverview'; const head = page.querySelector('.page__head'); head ? head.after(box) : page.prepend(box); }
+    const d = rev.data;
+    if (!d) { box.innerHTML = `<div class="panel">${rev.err ? `<p style="color:#C21A3E">${esc(rev.err)}</p>` : '<p style="color:var(--text-muted)">Загружаем отзывы…</p>'}</div>`; return; }
+    const r = d.rating, q = d.questions;
+    const maxDist = Math.max(1, ...r.dist);
+    const list = revList();
+    const pctReplied = r.count ? Math.round((r.replied / r.count) * 100) : 0;
+    box.innerHTML = `
+      <div class="ozkgrid">
+        ${kpi('Средняя оценка', r.avg == null ? '—' : String(r.avg).replace('.', ','), `${stars(Math.round(r.avg || 0))} по ${fmt(r.count)} отзывам`, '#F08C00')}
+        ${kpi(`Новых за ${d.days} дн.`, fmt(r.recent), `с фото или видео: ${fmt(r.withPhotos)}`)}
+        ${kpi('С ответом продавца', `${pctReplied}%`, `${fmt(r.replied)} из ${fmt(r.count)} · закреплено ${fmt(r.pinned)}`, '#005BFF')}
+        ${kpi('Вопросы без ответа', fmt(q.unanswered), `Баурсак ответил ${fmt(q.byAi)} · вы ${fmt(q.byAdmin)}${q.medianMinutes != null ? ` · обычно за ${fmt(q.medianMinutes)} мин` : ''}`, q.unanswered ? '#C21A3E' : '#10893E')}
+      </div>
+      <div class="ozgrid2">
+        <div class="panel"><b style="font-size:16px">Оценки</b>
+          ${r.dist.map((n, i) => `<div class="ozdist"><span>${5 - i} ★</span><div class="ozfun__bar" style="margin:0"><i style="width:${(n / maxDist) * 100}%;background:#F5A623"></i></div><b>${fmt(n)}</b></div>`).join('')}
+          ${d.tags.length ? `<div style="margin-top:10px;font-size:13px"><span style="color:var(--text-muted)">О чём пишут чаще:</span> ${d.tags.map((t) => `<span class="ozchip">${esc(t.tag)} · ${fmt(t.count)}</span>`).join(' ')}</div>` : ''}
+        </div>
+        <div class="panel"><b style="font-size:16px">Товары с оценкой ниже 4</b>
+          ${d.lowProducts.map((p) => `<div class="ozline"><span>${esc(p.name)}</span><span style="color:var(--text-muted)">${fmt(p.count)} отз.</span><b style="color:#C21A3E">${String(p.avg).replace('.', ',')} ★</b></div>`).join('') || '<p style="color:var(--text-muted);font-size:13px">Таких нет — все товары оценены на 4 и выше 👍</p>'}
+        </div>
+      </div>
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><b style="font-size:16px">Отзывы в приложении</b>
+          <div class="oztabs" style="margin:0">${REV_FILTERS.map(([k, l]) => `<button data-rf="${k}" class="${rev.filter === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+        <p class="panel__hint" style="margin:6px 0 10px">📌 Закреплённый отзыв показывается первым на карточке товара (до 3 на товар). Ответ продавца виден покупателям под отзывом.</p>
+        ${list.slice(0, 60).map((x) => `
+          <div class="ozrev ${x.pinned ? 'ozrev--pin' : ''}" data-rid="${esc(x.id)}">
+            <div class="ozrev__prod">${x.productImage ? `<img src="${esc(x.productImage)}" alt="">` : '<span></span>'}<div><b>${esc(x.productName)}</b><small>арт. ${esc(x.sku)}</small></div></div>
+            <div class="ozrev__body">
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${stars(x.rating)}<b>${esc(x.name)}</b><small style="color:var(--text-muted)">${dateRu(x.date)}</small>${x.pinned ? pill('📌 Закреплён', '#E8F0FF', '#005BFF') : ''}${x.reports ? pill(`жалоб: ${x.reports}`, '#FDECEE', '#C21A3E') : ''}</div>
+              <div style="white-space:pre-line;margin-top:4px;font-size:14px">${esc(x.text || '')}</div>
+              ${x.photos.length ? `<div class="ozrev__ph">${x.photos.slice(0, 5).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt=""></a>`).join('')}</div>` : ''}
+              ${x.video ? `<a href="${esc(x.video)}" target="_blank" rel="noopener" style="font-size:13px">▶ видео отзыва</a>` : ''}
+              ${x.reply && rev.open !== x.id ? `<div class="ozrev__reply"><b>Ответ My Market</b> <small style="color:var(--text-muted)">${dateRu(x.replyAt)}</small><div style="white-space:pre-line">${esc(x.reply)}</div></div>` : ''}
+              ${rev.open === x.id ? `<div class="ozrev__reply"><textarea rows="3" maxlength="1000" placeholder="Например: Спасибо за отзыв! Рады, что аромат понравился 🌸" style="width:100%;box-sizing:border-box">${esc(x.reply || '')}</textarea>
+                <div style="display:flex;gap:8px;margin-top:6px"><button class="btn" data-rsave="1">Сохранить ответ</button>${x.reply ? '<button class="btn btn--ghost" data-rdel="1" style="color:#C21A3E">Убрать ответ</button>' : ''}<button class="btn btn--ghost" data-rcancel="1">Отмена</button></div></div>` : ''}
+              <div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn--ghost" data-rpin="${x.pinned ? '0' : '1'}">${x.pinned ? 'Открепить' : '📌 Закрепить'}</button>${rev.open === x.id ? '' : `<button class="btn btn--ghost" data-rreply="1">${x.reply ? 'Изменить ответ' : 'Ответить'}</button>`}</div>
+            </div>
+          </div>`).join('') || '<p style="color:var(--text-muted)">Здесь пока пусто</p>'}
+        ${list.length > 60 ? `<p class="panel__hint">Показаны 60 из ${fmt(list.length)}. Остальные и удаление — в таблице «Отзывы My Market» ниже.</p>` : ''}
+      </div>`;
+  }
+  async function loadReviewsOverview() {
+    if (!shellOn()) return;
+    renderReviews();
+    try { rev.data = await api(`/shop-admin/overview/reviews?days=${rev.days}`); rev.err = ''; } catch (e) { rev.err = 'Не удалось загрузить отзывы: ' + (e?.message || e); }
+    renderReviews();
+  }
+  document.addEventListener('click', async (e) => {
+    const box = document.getElementById('mmReviewsOverview');
+    const b = e.target.closest('button'); if (!b || !box || !box.contains(b)) return;
+    if (b.dataset.rf) { rev.filter = b.dataset.rf; renderReviews(); return; }
+    const card = b.closest('[data-rid]'); if (!card) return;
+    const id = card.dataset.rid;
+    const item = rev.data?.reviews.find((x) => x.id === id); if (!item) return;
+    try {
+      if (b.dataset.rpin) {
+        const r = await api(`/shop-admin/shop-reviews/${encodeURIComponent(id)}/pin`, { method: 'POST', body: JSON.stringify({ pinned: b.dataset.rpin === '1' }) });
+        item.pinned = r.pinned; rev.data.rating.pinned += r.pinned ? 1 : -1;
+      } else if (b.dataset.rreply) { rev.open = id; }
+      else if (b.dataset.rcancel) { rev.open = null; }
+      else if (b.dataset.rsave || b.dataset.rdel) {
+        const text = b.dataset.rdel ? '' : card.querySelector('textarea')?.value || '';
+        const had = !!item.reply;
+        const r = await api(`/shop-admin/shop-reviews/${encodeURIComponent(id)}/reply`, { method: 'POST', body: JSON.stringify({ text }) });
+        item.reply = r.reply; item.replyAt = r.replyAt; rev.open = null;
+        rev.data.rating.replied += (r.reply ? 1 : 0) - (had ? 1 : 0);
+      }
+    } catch (err) { renderReviews(); alertSoft(err, id); return; }
+    renderReviews();
+  });
+  function alertSoft(err, id) {
+    const msg = String(err?.message || err);
+    const box = document.querySelector(`#mmReviewsOverview [data-rid="${CSS.escape(id)}"] .ozrev__body`) || document.getElementById('mmReviewsOverview');
+    const n = document.createElement('div'); n.className = 'ozalert'; n.style.background = '#FDECEE'; n.textContent = msg.split(' — ').slice(1).join(' — ') || msg;
+    n.style.margin = '8px 0 0'; box?.append(n); setTimeout(() => n.remove(), 6000);
+  }
+
   // ------------------------------------------------------------ подключение к страницам
   function hook() {
     if (typeof PAGE_LOADERS !== 'undefined' && PAGE_LOADERS.yard) {
@@ -540,6 +694,16 @@
     if (typeof window.loadMyMarketAnalytics === 'function') {
       const orig = window.loadMyMarketAnalytics;
       window.loadMyMarketAnalytics = async function () { loadFunnelOverview().catch((e) => console.warn('Аналитика:', e)); return orig.apply(this, arguments); };
+    }
+    if (typeof window.loadMyMarketOrders === 'function') {
+      const orig = window.loadMyMarketOrders;
+      window.loadMyMarketOrders = async function () {
+        try { return await orig.apply(this, arguments); } finally { loadOrdersOverview().catch((e) => console.warn('Заказы:', e)); }
+      };
+    }
+    if (typeof PAGE_LOADERS !== 'undefined' && PAGE_LOADERS.reviews) {
+      const orig = PAGE_LOADERS.reviews;
+      PAGE_LOADERS.reviews = async function () { loadReviewsOverview().catch((e) => console.warn('Отзывы:', e)); return orig(); };
     }
   }
   hook();

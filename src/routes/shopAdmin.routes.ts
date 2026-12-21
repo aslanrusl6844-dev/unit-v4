@@ -1,5 +1,5 @@
 import { UNDER_SHOWCASE_SLOT, CAROUSEL_LAST_SLOT, MAX_CAROUSEL_BANNERS, isCarouselSlot, nextCarouselSlot, normalizeTransition, normalizeCaption } from '../config/banners';
-import { financeOverview, funnelOverview } from '../services/shopOverview.service';
+import { financeOverview, funnelOverview, ordersOverview, reviewsOverview, pinReview, replyReview } from '../services/shopOverview.service';
 import express, { Router } from 'express';
 import { put } from '@vercel/blob';
 import { env } from '../config/env';
@@ -1608,6 +1608,55 @@ function parseAnalyticsDays(req: any): number {
   const raw = Number(req.query.days);
   return raw === 30 ? 30 : 7; // по умолчанию и на любое другое значение — 7
 }
+
+/** Новая админка: сводка над заказами (что собрать, кто везёт, выдано сегодня, Двор). */
+shopAdminRouter.get('/overview/orders', async (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await ordersOverview());
+  } catch (err: any) {
+    logger.error({ err }, '[Shop Admin] GET /overview/orders упал');
+    res.status(500).json({ error: 'Не удалось посчитать заказы' });
+  }
+});
+
+/** Новая админка: «Отзывы и вопросы» — оценки, о чём пишут, лента с закреплением и ответами. */
+shopAdminRouter.get('/overview/reviews', async (req, res) => {
+  try {
+    const raw = Number(req.query.days);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await reviewsOverview([7, 30, 90, 365].includes(raw) ? raw : 30));
+  } catch (err: any) {
+    logger.error({ err }, '[Shop Admin] GET /overview/reviews упал');
+    res.status(500).json({ error: 'Не удалось получить отзывы' });
+  }
+});
+
+const reviewPinSchema = z.object({ pinned: z.boolean() });
+shopAdminRouter.post('/shop-reviews/:id/pin', async (req, res) => {
+  const parsed = reviewPinSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Нужно pinned: true/false' });
+  try {
+    const r = await pinReview(req.params.id, parsed.data.pinned);
+    res.json({ ok: true, pinned: r.pinned });
+  } catch (err: any) {
+    const status = Number(err?.status) || 500;
+    res.status(status).json({ error: status >= 500 ? 'Не удалось закрепить отзыв' : String(err.message) });
+  }
+});
+
+const reviewReplySchema = z.object({ text: z.string().max(1000) });
+shopAdminRouter.post('/shop-reviews/:id/reply', async (req, res) => {
+  const parsed = reviewReplySchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Ответ — текст до 1000 символов' });
+  try {
+    const r = await replyReview(req.params.id, parsed.data.text);
+    res.json({ ok: true, reply: r.reply, replyAt: r.replyAt });
+  } catch (err: any) {
+    const status = Number(err?.status) || 500;
+    res.status(status).json({ error: status >= 500 ? 'Не удалось сохранить ответ' : String(err.message) });
+  }
+});
 
 /** Новая админка: деньги за период (Финансы → сверху). */
 shopAdminRouter.get('/overview/finance', async (req, res) => {
