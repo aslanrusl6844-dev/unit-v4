@@ -311,6 +311,19 @@ describe('Сотрудники: товары', () => {
     assert.deepEqual(list.json.variants.map((x: Row) => x.variantLabel).sort(), ['Красное', 'Синее']);
   });
 
+  test('фото напрямую в хранилище: неверный тип — 400, без R2 — 501 (телефон грузит через сервер)', async () => {
+    const token = await login();
+    const auth = { authorization: `Bearer ${token}` };
+    const bad = await call('POST', '/api/staff/media/image-url', { filename: 'a.gif', contentType: 'image/gif', size: 1000 }, auth);
+    assert.equal(bad.status, 400);
+    const big = await call('POST', '/api/staff/media/image-url', { filename: 'a.jpg', contentType: 'image/jpeg', size: 50 * 1024 * 1024 }, auth);
+    assert.equal(big.status, 413);
+    const off = await call('POST', '/api/staff/media/image-url', { filename: 'a.jpg', contentType: 'image/jpeg', size: 300000 }, auth);
+    assert.equal(off.status, 501);
+    const anon = await call('POST', '/api/staff/media/image-url', { filename: 'a.jpg', contentType: 'image/jpeg', size: 300000 });
+    assert.equal(anon.status, 401);
+  });
+
   test('владелец добавляет сотрудника: номер приводится к 7XXXXXXXXXX, дубль — 409, в списке номер скрыт', async () => {
     const r = await call('POST', '/api/staff-admin', { name: 'Айгерим', phone: '8 (701) 555-12-34' }, { authorization: BASIC });
     assert.equal(r.status, 201, JSON.stringify(r.json));

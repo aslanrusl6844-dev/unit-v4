@@ -372,6 +372,32 @@ staffRouter.post('/media/image', async (req, res) => {
   }
 });
 
+const imageUrlSchema = z.object({
+  filename: z.string().min(1).max(200),
+  contentType: z.string().min(1),
+  size: z.number().int().positive(),
+});
+
+/**
+ * Фото грузится с телефона напрямую в R2 (PUT по ссылке), как видео: без base64 и без сервера в середине —
+ * десяток фото сразу по мобильной сети так не обрывается. Нет R2 — 501, телефон грузит старым способом.
+ */
+staffRouter.post('/media/image-url', async (req, res) => {
+  const parsed = imageUrlSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Неверные данные фото' });
+  const { filename, contentType, size } = parsed.data;
+  if (!IMAGE_TYPES.includes(contentType)) return res.status(400).json({ error: 'Нужно фото JPEG, PNG или WEBP' });
+  if (size > STAFF_IMAGE_MAX) return res.status(413).json({ error: 'Фото слишком большое (больше 3 МБ)' });
+  if (!isR2Configured()) return res.status(501).json({ error: 'Прямая загрузка не настроена' });
+  try {
+    const signed = await presignR2Upload(filename, contentType);
+    res.json({ ...signed, method: 'PUT', headers: { 'Content-Type': contentType } });
+  } catch (err: any) {
+    logger.error({ err }, '[Staff] ссылка на загрузку фото не выдана');
+    res.status(503).json({ error: 'Хранилище фото недоступно, попробуйте позже' });
+  }
+});
+
 const videoSchema = z.object({
   filename: z.string().min(1).max(200),
   contentType: z.string().min(1),

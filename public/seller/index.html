@@ -54,7 +54,9 @@
   .fab{position:fixed;right:max(16px,calc(50% - 244px));bottom:calc(env(safe-area-inset-bottom) + 20px);height:56px;padding:0 22px;border-radius:28px;border:0;background:#005BFF;color:#fff;font-weight:700;font-size:17px;box-shadow:0 8px 24px rgba(0,91,255,.35);cursor:pointer}
   .empty{text-align:center;color:#5B6878;padding:40px 16px}
   .media{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
-  .tile{aspect-ratio:1;border-radius:12px;background:#EEF0F2 center/cover no-repeat;position:relative;overflow:hidden;border:0;padding:0;cursor:pointer}
+  .tile{aspect-ratio:1;border-radius:12px;background:#EEF0F2 center/cover no-repeat;position:relative;overflow:hidden;border:0;padding:0;cursor:pointer;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;transition:transform .12s,box-shadow .12s}
+  .tile.drag{transform:scale(1.08);box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:2;outline:3px solid #005BFF}
+  .tile .wait{position:absolute;inset:0;background:rgba(255,255,255,.55);display:flex;align-items:center;justify-content:center;font-size:12px;color:#5B6878}
   .tile video{width:100%;height:100%;object-fit:cover;pointer-events:none}
   .tile.add{background:#fff;border:1.5px dashed #9AA5B1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;color:#005BFF}
   .tile .badge{position:absolute;left:4px;top:4px;background:#005BFF;color:#fff;font-size:10px;font-weight:700;border-radius:5px;padding:1px 5px}
@@ -131,7 +133,7 @@
     <div class="pad" style="flex:1">
       <div class="card">
         <div style="display:flex;align-items:center"><b style="font-size:15px">Фото и видео</b><span class="hint" style="margin:0 0 0 auto" id="mediaCount">0 из 15</span></div>
-        <div class="hint">Первое фото — главное. Нажмите на фото, чтобы сделать главным или убрать.</div>
+        <div class="hint">Первое фото — главное. Удерживайте фото и перетащите, чтобы поменять порядок. Нажмите — сделать главным или убрать.</div>
         <div class="media" id="media" style="margin-top:10px"></div>
         <input type="file" id="pickGallery" accept="image/*,video/*" multiple hidden>
         <input type="file" id="pickCamera" accept="image/*" capture="environment" hidden>
@@ -414,15 +416,20 @@
           ? `<video src="${esc(src)}" muted playsinline preload="metadata"></video><span class="vb">▶ видео</span>`
           : '';
         const style = x.kind === 'image' && src ? `style="background-image:url('${esc(src)}')"` : '';
-        return `<button class="tile" data-i="${i}" ${style}>${inner}${i === firstImg ? '<span class="badge">Главное</span>' : ''}${x.progress != null ? `<span class="prog">${x.progress}%</span>` : ''}${x.error ? `<span class="bad">${esc(x.error)}</span>` : ''}</button>`;
+        const state = x.error ? `<span class="bad">${esc(x.error)}<br>нажмите — повторить</span>`
+          : x.queued ? '<span class="wait">ждёт…</span>'
+            : x.progress != null ? `<span class="prog">${x.progress}%</span>` : '';
+        return `<button class="tile ${drag && drag.i === i ? 'drag' : ''}" data-i="${i}" ${style}>${inner}${i === firstImg ? '<span class="badge">Главное</span>' : ''}${state}</button>`;
       }).join('');
   }
   $('media').addEventListener('click', (e) => {
+    if (Date.now() - dragEndedAt < 400) return; // только что перетаскивали — меню не открываем
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.act === 'gallery') return $('pickGallery').click();
     if (b.dataset.act === 'camera') return $('pickCamera').click();
     const i = Number(b.dataset.i); const x = S.edit.media[i]; if (!x) return;
     const acts = [];
+    if (x.error && x.file) acts.push(['Повторить загрузку', () => { x.error = null; startUpload(x); renderMedia(); }]);
     if (x.kind === 'image' && !x.error) acts.push(['Сделать главным', () => { S.edit.media.splice(i, 1); S.edit.media.unshift(x); S.edit.dirty = true; renderMedia(); }]);
     acts.push(['Убрать', () => { S.edit.media.splice(i, 1); S.edit.dirty = true; renderMedia(); }, 'ghost']);
     acts.push(['Отмена', null, 'ghost']);
@@ -437,11 +444,41 @@
       const count = S.edit.media.filter((x) => x.kind === (isVideo ? 'video' : 'image')).length;
       if (isVideo && count >= MAX_VIDEOS) { toast(`Видео — не больше ${MAX_VIDEOS}`); continue; }
       if (!isVideo && count >= MAX_IMAGES) { toast(`Фото — не больше ${MAX_IMAGES}`); continue; }
-      const item = { kind: isVideo ? 'video' : 'image', url: null, preview: URL.createObjectURL(f), progress: 0 };
+      const item = { kind: isVideo ? 'video' : 'image', url: null, preview: URL.createObjectURL(f), progress: 0, file: f };
       S.edit.media.push(item); S.edit.dirty = true;
-      (isVideo ? uploadVideo(f, item) : uploadImage(f, item)).finally(renderMedia);
+      startUpload(item);
     }
     renderMedia();
+  }
+
+  // Очередь: не больше 2 загрузок одновременно, каждая — до 3 попыток. Так 10–15 фото по мобильной сети не обрываются.
+  const UQ = { running: 0, list: [] };
+  function startUpload(item) {
+    item.queued = true; item.progress = 0;
+    UQ.list.push(item); pumpUploads();
+  }
+  function pumpUploads() {
+    while (UQ.running < 2 && UQ.list.length) {
+      const item = UQ.list.shift();
+      if (!S.edit || !S.edit.media.includes(item)) continue; // фото уже убрали
+      UQ.running++; item.queued = false; renderMedia();
+      (item.kind === 'video' ? uploadVideo(item.file, item) : uploadImage(item.file, item))
+        .finally(() => { UQ.running--; renderMedia(); pumpUploads(); });
+    }
+  }
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  function putFile(url, headers, body, item) {
+    return new Promise((res, rej) => {
+      const x = new XMLHttpRequest();
+      x.open('PUT', url);
+      Object.entries(headers || {}).forEach(([k, v]) => x.setRequestHeader(k, v));
+      x.upload.onprogress = (e) => { if (e.lengthComputable) { item.progress = Math.max(10, Math.round((e.loaded / e.total) * 100)); renderMedia(); } };
+      x.onload = () => (x.status >= 200 && x.status < 300 ? res() : rej(new Error('Не загрузилось')));
+      x.onerror = () => rej(new Error('Нет связи'));
+      x.ontimeout = () => rej(new Error('Долго грузится'));
+      x.timeout = 120000;
+      x.send(body);
+    });
   }
 
   /** Фото с телефона уменьшаем до 1600 px и сжимаем в JPEG — так грузится быстро и влезает в лимит. */
@@ -458,38 +495,88 @@
   const toBase64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
 
   async function uploadImage(file, item) {
-    try {
-      let blob = await shrink(file);
-      let type = 'image/jpeg';
-      if (!blob) { blob = file; type = file.type; }
-      if (!['image/jpeg', 'image/png', 'image/webp'].includes(type)) throw new Error('Формат не подходит');
-      item.progress = 50; renderMedia();
-      const r = await api('/media/image', { method: 'POST', body: JSON.stringify({ filename: (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg', contentType: type, dataBase64: await toBase64(blob) }) });
-      item.url = r.url; item.progress = null;
-    } catch (e) { item.error = e.message || 'Не загрузилось'; item.progress = null; }
+    let blob = await shrink(file);
+    let type = 'image/jpeg';
+    if (!blob) { blob = file; type = file.type; }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(type)) { item.error = 'Формат не подходит'; item.progress = null; return; }
+    const filename = (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg';
+    let lastErr = null;
+    let viaServer = false; // прямая загрузка не прошла — следующую попытку делаем через сервер
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      let direct = null;
+      try {
+        item.progress = 5; renderMedia();
+        if (!viaServer) {
+          try { direct = await api('/media/image-url', { method: 'POST', body: JSON.stringify({ filename, contentType: type, size: blob.size }) }); }
+          catch (e) { if (!/не настроена|501/.test(String(e.message))) throw e; }
+        }
+        if (direct) {
+          await putFile(direct.uploadUrl, direct.headers, blob, item);
+          item.url = direct.url;
+        } else {
+          item.progress = 50; renderMedia();
+          const r = await api('/media/image', { method: 'POST', body: JSON.stringify({ filename, contentType: type, dataBase64: await toBase64(blob) }) });
+          item.url = r.url;
+        }
+        item.progress = null; item.error = null;
+        return;
+      } catch (e) {
+        lastErr = e;
+        if (direct) viaServer = true;
+        if (/больше|Формат|Неверные/.test(String(e.message))) break; // повтор не поможет
+        await pause(1500 * attempt);
+      }
+    }
+    item.error = (lastErr && lastErr.message) || 'Не загрузилось'; item.progress = null;
   }
 
   async function uploadVideo(file, item) {
     try {
       const type = file.type || 'video/mp4';
       const r = await api('/media/video-url', { method: 'POST', body: JSON.stringify({ filename: file.name || 'video.mp4', contentType: type, size: file.size }) });
-      await new Promise((res, rej) => {
-        const x = new XMLHttpRequest();
-        x.open('PUT', r.uploadUrl);
-        Object.entries(r.headers || {}).forEach(([k, v]) => x.setRequestHeader(k, v));
-        x.upload.onprogress = (e) => { if (e.lengthComputable) { item.progress = Math.round((e.loaded / e.total) * 100); renderMedia(); } };
-        x.onload = () => (x.status >= 200 && x.status < 300 ? res() : rej(new Error('Видео не загрузилось')));
-        x.onerror = () => rej(new Error('Нет связи — попробуйте ещё раз'));
-        x.send(file);
-      });
-      item.url = r.url; item.progress = null;
+      await putFile(r.uploadUrl, r.headers, file, item);
+      item.url = r.url; item.progress = null; item.error = null;
     } catch (e) { item.error = e.message || 'Не загрузилось'; item.progress = null; }
   }
+
+  // ------------------------------------------------------------ перетаскивание фото (долгое нажатие)
+  let drag = null; // { i, x0, y0 }
+  let pressTimer = null;
+  let dragEndedAt = 0;
+  function tileAt(x, y) { const el = document.elementFromPoint(x, y); const t = el && el.closest && el.closest('#media .tile[data-i]'); return t ? Number(t.dataset.i) : null; }
+  function dragMove(x, y) {
+    const to = tileAt(x, y);
+    if (to == null || to === drag.i) return;
+    const m = S.edit.media; const [it] = m.splice(drag.i, 1); m.splice(to, 0, it);
+    drag.i = to; S.edit.dirty = true; renderMedia();
+  }
+  function dragStop() { if (drag) { drag = null; dragEndedAt = Date.now(); renderMedia(); } clearTimeout(pressTimer); pressTimer = null; }
+  function pressStart(target, x, y) {
+    const t = target.closest && target.closest('#media .tile[data-i]'); if (!t) return;
+    const i = Number(t.dataset.i);
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(() => { drag = { i, x0: x, y0: y }; if (navigator.vibrate) navigator.vibrate(25); renderMedia(); }, 350);
+    pressStart.x = x; pressStart.y = y;
+  }
+  function pressMove(x, y, ev) {
+    if (drag) { ev.preventDefault(); dragMove(x, y); return; }
+    if (pressTimer && (Math.abs(x - pressStart.x) > 10 || Math.abs(y - pressStart.y) > 10)) { clearTimeout(pressTimer); pressTimer = null; } // это прокрутка
+  }
+  const media = $('media');
+  media.addEventListener('touchstart', (e) => { const p = e.touches[0]; pressStart(e.target, p.clientX, p.clientY); }, { passive: true });
+  media.addEventListener('touchmove', (e) => { const p = e.touches[0]; pressMove(p.clientX, p.clientY, e); }, { passive: false });
+  media.addEventListener('touchend', dragStop);
+  media.addEventListener('touchcancel', dragStop);
+  media.addEventListener('contextmenu', (e) => { if (e.target.closest('.tile[data-i]')) e.preventDefault(); });
+  media.addEventListener('mousedown', (e) => pressStart(e.target, e.clientX, e.clientY));
+  window.addEventListener('mousemove', (e) => { if (drag || pressTimer) pressMove(e.clientX, e.clientY, e); });
+  window.addEventListener('mouseup', dragStop);
 
   function num(id) { const v = $(id).value.replace(/[^\d]/g, ''); return v === '' ? null : Number(v); }
   async function save(showIt) {
     const m = S.edit.media;
-    if (m.some((x) => x.progress != null)) { msg('editMsg', 'Подождите, фото и видео ещё загружаются'); return; }
+    if (m.some((x) => x.progress != null || x.queued)) { msg('editMsg', 'Подождите, фото и видео ещё загружаются'); return; }
+    if (m.some((x) => x.error)) { msg('editMsg', 'Некоторые фото не загрузились: нажмите на них и выберите «Повторить загрузку» или «Убрать»'); return; }
     const body = {
       name: $('fName').value.trim(),
       category: S.edit.category, subcategory: S.edit.subcategory, type: S.edit.type,
