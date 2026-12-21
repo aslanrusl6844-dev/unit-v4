@@ -23,6 +23,7 @@ import { searchStreets } from '../services/streets.service';
 import { sendBroadcast } from '../services/pushBroadcast.service';
 import { businessRolesOf, deleteCustomerAccount } from '../services/accountDeletion.service';
 import { checkWaLogin, startWaLogin, waLoginEnabled, waLoginNumber } from '../services/whatsappLogin.service';
+import { issueCustomerToken, customerFromToken, getProfile, putProfile, putAvatar } from '../services/customerProfile.service';
 import { sendWaOtp, waOtpDailyLimit, waOtpLimit, waOtpReady } from '../services/whatsappOtp.service';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { deliveryFeeFor, deliveryFeeOfOrder } from '../config/shopDelivery';
@@ -2280,7 +2281,8 @@ shopRouter.post('/auth/wa/check', async (req, res) => {
   const requestId = typeof req.body?.requestId === 'string' ? req.body.requestId : '';
   try {
     const r = await checkWaLogin(requestId);
-    if (r.status === 'confirmed') return res.json({ ok: true, status: 'confirmed', phone: r.phone });
+    // token — для профиля в аккаунте (старые версии приложения поле просто не читают).
+    if (r.status === 'confirmed') return res.json({ ok: true, status: 'confirmed', phone: r.phone, token: await issueCustomerToken(r.phone) });
     res.json({ ok: false, status: r.status });
   } catch (err: any) {
     logger.error({ err }, '[WaLogin] POST /auth/wa/check упал');
@@ -2310,11 +2312,37 @@ shopRouter.post('/auth/verify-code', async (req, res) => {
       return res.status(400).json({ error: 'Неверный код', reason: 'wrong_code' });
     }
     await prisma.shopLoginCode.deleteMany({ where: { phone } });
-    res.json({ ok: true });
+    res.json({ ok: true, token: await issueCustomerToken(phone) });
   } catch (err: any) {
     logger.error({ err }, '[LoginCode] POST /auth/verify-code упал');
     res.status(500).json({ error: 'Не удалось проверить код', details: String(err?.message ?? err) });
   }
+});
+
+// ---------------------------------------------------------------------
+// Профиль покупателя в аккаунте («Мои данные»): только с токеном входа, телефон — из токена.
+// ---------------------------------------------------------------------
+async function customerOr401(req: any, res: any): Promise<string | null> {
+  const phone = await customerFromToken(req.header('authorization')).catch(() => null);
+  if (!phone) { res.status(401).json({ error: 'Войдите заново', reason: 'auth' }); return null; }
+  return phone;
+}
+const sendErr = (res: any, err: any, what: string) => {
+  const status = Number(err?.status) || 500;
+  if (status >= 500) logger.error({ err }, `[Profile] ${what}`);
+  res.status(status).json({ error: status >= 500 ? 'Не удалось сохранить, попробуйте позже' : String(err.message) });
+};
+shopRouter.get('/me/profile', async (req, res) => {
+  const phone = await customerOr401(req, res); if (!phone) return;
+  try { res.setHeader('Cache-Control', 'no-store'); res.json(await getProfile(phone)); } catch (err) { sendErr(res, err, 'чтение'); }
+});
+shopRouter.put('/me/profile', async (req, res) => {
+  const phone = await customerOr401(req, res); if (!phone) return;
+  try { res.json(await putProfile(phone, req.body)); } catch (err) { sendErr(res, err, 'сохранение'); }
+});
+shopRouter.post('/me/avatar', async (req, res) => {
+  const phone = await customerOr401(req, res); if (!phone) return;
+  try { res.json(await putAvatar(phone, String(req.body?.contentType ?? ''), String(req.body?.dataBase64 ?? ''))); } catch (err) { sendErr(res, err, 'фото'); }
 });
 
 const deleteAccountSchema = z.object({ phone: z.string().min(1), code: z.string().regex(/^\d{4}$/) });
