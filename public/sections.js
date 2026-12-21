@@ -167,6 +167,107 @@
     if (tr && !e.target.closest('a')) { cour.sel = tr.dataset.csel; renderCouriers(); }
   });
 
+
+  // ------------------------------------------------------------ Эфиры и креаторы
+  const pad = (n) => String(n).padStart(2, '0');
+  const now0 = new Date();
+  let live = { ym: [now0.getFullYear(), now0.getMonth()], data: null, sel: null, day: null, busy: false };
+
+  function liveBox() {
+    let box = document.getElementById('mmLiveOverview');
+    if (!box) {
+      const pane = document.getElementById('mmCreatorsPane'); if (!pane) return null;
+      box = document.createElement('div');
+      box.id = 'mmLiveOverview';
+      pane.prepend(box);
+    }
+    return box;
+  }
+
+  function monthRange() {
+    const [y, m] = live.ym;
+    const last = new Date(y, m + 1, 0).getDate();
+    return { from: `${y}-${pad(m + 1)}-01`, to: `${y}-${pad(m + 1)}-${pad(last)}`, last, firstDow: (new Date(y, m, 1).getDay() + 6) % 7 };
+  }
+
+  function renderLive() {
+    const box = liveBox(); if (!box) return;
+    const d = live.data;
+    const list = (d?.creators || []).filter((c) => c.active || c.total.orders || c.total.lives).sort((a, b) => b.total.revenue - a.total.revenue || b.total.lives - a.total.lives);
+    if (!live.sel && list.length) live.sel = list[0].id;
+    const cur = list.find((c) => c.id === live.sel);
+    const r = monthRange();
+    const monthName = new Date(live.ym[0], live.ym[1], 1).toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' });
+    const todayStr = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+    let cells = '';
+    for (let i = 0; i < r.firstDow; i++) cells += '<span></span>';
+    for (let day = 1; day <= r.last; day++) {
+      const key = `${live.ym[0]}-${pad(live.ym[1] + 1)}-${pad(day)}`;
+      const st = cur?.days?.[key];
+      const sel = live.day === key;
+      const short = st?.revenue ? (st.revenue >= 1000 ? (Math.round(st.revenue / 100) / 10).toString().replace('.', ',') + 'k ₸' : st.revenue + ' ₸') : (st?.lives?.length ? 'эфир' : '');
+      cells += `<button class="ozday ${sel ? 'sel' : ''} ${st ? 'has' : ''} ${key === todayStr ? 'today' : ''} ${key > todayStr ? 'future' : ''}" data-lday="${key}"><b>${day}</b><small>${esc(short)}</small>${st?.lives?.length ? '<i></i>' : ''}</button>`;
+    }
+    const dayStat = cur && live.day ? cur.days[live.day] : null;
+    box.innerHTML = `
+      <div class="ozcols" style="grid-template-columns:260px minmax(0,1fr)">
+        <aside class="panel" style="margin:0">
+          <b style="font-size:14px">Креаторы · ${fmt(list.length)}</b>
+          ${list.map((c) => `<button class="ozcr ${c.id === live.sel ? 'on' : ''}" data-lcr="${esc(c.id)}">
+            <span class="ozava" style="width:36px;height:36px;border-radius:18px;background:${c.avatarUrl ? `url('${esc(c.avatarUrl)}') center/cover` : '#7A3FF2'}">${c.avatarUrl ? '' : esc(String(c.name).charAt(0))}</span>
+            <span style="flex:1;min-width:0;text-align:left"><b style="display:block;font-size:14px">${esc(c.name)}</b><small style="color:var(--text-muted)">${fmt(c.percent)}% · ${money(c.total.revenue)}</small></span></button>`).join('') || '<p style="color:var(--text-muted);font-size:13px">Одобренных креаторов пока нет</p>'}
+        </aside>
+        <div style="min-width:0">
+          ${cur ? `<div class="ozkgrid">
+            ${kpi('Эфиров за месяц', fmt(cur.total.lives))}
+            ${kpi('Заказов из эфиров и видео', fmt(cur.total.orders))}
+            ${kpi('Выручка', money(cur.total.revenue))}
+            ${kpi('Доход креатора', money(cur.total.income), `${fmt(cur.percent)}% с продаж`, '#10893E')}
+          </div>` : ''}
+          <div class="ozcols" style="grid-template-columns:minmax(0,1fr) 320px;margin:0">
+            <div class="panel" style="margin:0">
+              <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><button class="btn btn--ghost" data-lmon="-1">‹</button><b style="font-size:15px;text-transform:capitalize">${esc(monthName)}</b><button class="btn btn--ghost" data-lmon="1">›</button><span style="margin-left:auto;font-size:12px;color:var(--text-muted)">выручка по дням · точка — был эфир</span></div>
+              <div class="ozcal ozcal--head"><span>пн</span><span>вт</span><span>ср</span><span>чт</span><span>пт</span><span>сб</span><span>вс</span></div>
+              <div class="ozcal">${cells}</div>
+            </div>
+            <div class="panel" style="margin:0">
+              ${live.day ? `<b>${esc(new Date(live.day + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }))}${cur ? ' · ' + esc(cur.name) : ''}</b>
+                ${dayStat?.lives?.length ? dayStat.lives.map((l) => `<div class="ozline"><span>Эфир «${esc(l.title)}» в ${esc(timeRu(l.startedAt))}</span><span>${fmt(l.peakViewers)} зрит.</span></div>`).join('') : '<div class="ozline" style="color:var(--text-muted)"><span>Эфира в этот день не было</span></div>'}
+                ${(dayStat?.items || []).map((i) => `<div class="ozline"><span>${esc(i.name)}</span><span style="color:var(--text-muted)">${fmt(i.qty)} шт</span><b>${money(i.sum)}</b></div>`).join('')}
+                <div class="ozline" style="border-top:2px solid #E8EBEF"><span>Выручка за день</span><b>${money(dayStat?.revenue || 0)}</b></div>
+                <div class="ozline" style="color:#10893E"><span>Доход креатора</span><b>${money(dayStat?.income || 0)}</b></div>`
+                : '<span style="color:var(--text-muted);font-size:13px">Нажмите на день в календаре</span>'}
+            </div>
+          </div>
+          <p class="panel__hint" style="margin:8px 0 14px">Считаются оплаченные заказы, где товар положили в корзину из эфира или видео креатора (приложение 4.30 и новее). Доход — по проценту креатора на момент покупки, без доставки.</p>
+        </div>
+      </div>`;
+  }
+
+  async function loadLiveOverview() {
+    if (!shellOn() || live.busy) return;
+    live.busy = true;
+    try {
+      const r = monthRange();
+      live.data = await api(`/shop-admin/creators/sales?from=${r.from}&to=${r.to}`);
+    } catch (e) { live.data = { creators: [] }; console.warn('Эфиры:', e); }
+    finally { live.busy = false; }
+    renderLive();
+  }
+
+  document.addEventListener('click', (e) => {
+    const box = document.getElementById('mmLiveOverview');
+    if (!box || !box.contains(e.target)) return;
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.lcr) { live.sel = b.dataset.lcr; return renderLive(); }
+    if (b.dataset.lday) { live.day = b.dataset.lday; return renderLive(); }
+    if (b.dataset.lmon) {
+      let [y, m] = live.ym; m += Number(b.dataset.lmon);
+      if (m < 0) { m = 11; y -= 1; } if (m > 11) { m = 0; y += 1; }
+      live.ym = [y, m]; live.day = null; loadLiveOverview();
+    }
+  });
+
   // ------------------------------------------------------------ подключение к страницам
   function hook() {
     if (typeof PAGE_LOADERS !== 'undefined' && PAGE_LOADERS.yard) {
@@ -176,6 +277,10 @@
     if (typeof window.loadMyMarketCouriers === 'function') {
       const orig = window.loadMyMarketCouriers;
       window.loadMyMarketCouriers = async function () { loadCourierOverview().catch((e) => console.warn('Курьеры:', e)); return orig.apply(this, arguments); };
+    }
+    if (typeof window.loadMmCreators === 'function') {
+      const orig = window.loadMmCreators;
+      window.loadMmCreators = async function () { loadLiveOverview().catch((e) => console.warn('Эфиры:', e)); return orig.apply(this, arguments); };
     }
   }
   hook();

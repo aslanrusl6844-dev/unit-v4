@@ -1,4 +1,5 @@
 import { RESERVED_SLOTS, UNDER_SHOWCASE_SLOT, normalizeTransition, normalizeCaption } from '../config/banners';
+import { attributeItems } from '../services/creatorSales.service';
 import { Router } from 'express';
 import { z } from 'zod';
 import multer from 'multer';
@@ -1058,6 +1059,9 @@ const orderItemSchema = z
     // Выбранный вариант строки корзины, например «Размер: L». Дописываем его к названию,
     // чтобы размер был виден везде: в Telegram, админке, накладной.
     variant: z.string().trim().max(80).optional().nullable(),
+    // Товар положили в корзину из эфира / видео креатора (проверяет attributeItems).
+    liveId: z.string().trim().max(40).optional().nullable(),
+    creatorId: z.string().trim().max(40).optional().nullable(),
   })
   .transform(({ variant, ...i }) => (variant ? { ...i, name: `${i.name} (${variant})` } : i));
 
@@ -1137,6 +1141,14 @@ shopRouter.post('/orders', async (req, res) => {
     }
     const total = itemsSubtotal - wowDiscount + deliveryFee;
     const testOrder = isTestPhone(parsed.data.phone);
+    // Эфиры и видео креаторов: проверенная пометка креатора в строках заказа (тестовые заказы не засчитываем).
+    let orderCreatorId: string | null = null;
+    if (testOrder) orderItems = orderItems.map(({ liveId: _l, creatorId: _c, ...rest }: any) => rest);
+    else {
+      const attributed = await attributeItems(orderItems as any[]);
+      orderItems = attributed.items;
+      orderCreatorId = attributed.creatorId;
+    }
 
     // Гарантируем уникальность номера — крайне маловероятная коллизия, но
     // проверяем, а не полагаемся вслепую на рандом.
@@ -1170,6 +1182,7 @@ shopRouter.post('/orders', async (req, res) => {
         items: JSON.stringify(orderItems),
         wowDiscount,
         membershipId,
+        creatorId: orderCreatorId,
       },
     });
 

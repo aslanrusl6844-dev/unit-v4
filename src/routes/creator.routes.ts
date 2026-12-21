@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { creatorSales } from '../services/creatorSales.service';
 import { SHOP_CATEGORIES } from '../config/shopCategories';
 import { creatorGiftCoins } from '../services/liveGifts.service';
 import { z } from 'zod';
@@ -150,6 +151,18 @@ creatorAdminRouter.post('/applications/:id/reopen', async (req, res) => {
   } catch (err: any) {
     logger.error({ err }, '[Creator Admin] reopen упал');
     res.status(500).json({ error: 'Не удалось вернуть заявку' });
+  }
+});
+
+/** Продажи креаторов по дням (эфиры и видео): заказы, выручка, доход креатора, эфиры. */
+creatorAdminRouter.get('/sales', async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await creatorSales(String(req.query.from ?? ''), String(req.query.to ?? '')));
+  } catch (err: any) {
+    const status = Number(err?.status) || 500;
+    if (status >= 500) logger.error({ err }, '[Creator Admin] sales упал');
+    res.status(status).json({ error: status >= 500 ? 'Не удалось посчитать продажи креаторов' : String(err?.message ?? err) });
   }
 });
 
