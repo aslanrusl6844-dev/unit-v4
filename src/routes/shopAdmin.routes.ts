@@ -1,4 +1,5 @@
 import { UNDER_SHOWCASE_SLOT, CAROUSEL_LAST_SLOT, MAX_CAROUSEL_BANNERS, isCarouselSlot, nextCarouselSlot, normalizeTransition, normalizeCaption } from '../config/banners';
+import { financeOverview, funnelOverview } from '../services/shopOverview.service';
 import express, { Router } from 'express';
 import { put } from '@vercel/blob';
 import { env } from '../config/env';
@@ -1607,6 +1608,30 @@ function parseAnalyticsDays(req: any): number {
   const raw = Number(req.query.days);
   return raw === 30 ? 30 : 7; // по умолчанию и на любое другое значение — 7
 }
+
+/** Новая админка: деньги за период (Финансы → сверху). */
+shopAdminRouter.get('/overview/finance', async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await financeOverview(String(req.query.from ?? ''), String(req.query.to ?? '')));
+  } catch (err: any) {
+    const status = Number(err?.status) || 500;
+    if (status >= 500) logger.error({ err }, '[Shop Admin] GET /overview/finance упал');
+    res.status(status).json({ error: status >= 500 ? 'Не удалось посчитать финансы' : String(err?.message ?? err) });
+  }
+});
+
+/** Новая админка: воронка продаж и «ищут, но не находят» (Аналитика → сверху). */
+shopAdminRouter.get('/overview/funnel', async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await funnelOverview(String(req.query.from ?? ''), String(req.query.to ?? '')));
+  } catch (err: any) {
+    const status = Number(err?.status) || 500;
+    if (status >= 500) logger.error({ err }, '[Shop Admin] GET /overview/funnel упал');
+    res.status(status).json({ error: status >= 500 ? 'Не удалось посчитать воронку' : String(err?.message ?? err) });
+  }
+});
 
 shopAdminRouter.get('/analytics/search', async (req, res) => {
   try {
