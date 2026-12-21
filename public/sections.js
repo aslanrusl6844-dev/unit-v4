@@ -1,0 +1,182 @@
+// Новая админка, шаг 3: обзорные блоки в стиле Ozon над прежними страницами.
+//  • «Двор» — сколько магазинов подключено, подписки, оборот; переключатель «Подключён/Отключён»
+//    и «+1 месяц подписки» прямо в списке.
+//  • «Курьеры» — кто сегодня на смене, сколько в пути и выдано, маршрут на сегодня и документы.
+// Прежние вкладки и кнопки остаются ниже как были. Работает только в новом виде (body.mm-shell).
+(function () {
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString('ru-RU'));
+  const money = (n) => (n == null ? '—' : `${Math.round(Number(n)).toLocaleString('ru-RU')} ₸`);
+  const dateRu = (d) => (d ? new Date(d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) : '');
+  const timeRu = (d) => (d ? new Date(d).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '');
+  const maskPhone = (p) => { const d = String(p || '').replace(/\D/g, ''); return d.length === 11 ? `+${d[0]} ${d.slice(1, 4)} *** ${d.slice(7, 9)} ${d.slice(9)}` : p || ''; };
+  const shellOn = () => document.body.classList.contains('mm-shell');
+  const kpi = (label, value, sub, color) => `<div class="ozk"><div class="ozk__l">${esc(label)}</div><div class="ozk__v" style="color:${color || '#070707'}">${value}</div><div class="ozk__s">${sub || ''}</div></div>`;
+  const pill = (text, bg, fg) => `<span class="ozpill" style="background:${bg};color:${fg}">${esc(text)}</span>`;
+
+  // ------------------------------------------------------------ Двор
+  let yard = { shops: [], turnover: null, apps: [], tab: 'all', msg: '' };
+
+  function yardBox() {
+    let box = document.getElementById('yardOverview');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'yardOverview';
+      const head = document.querySelector('#page-yard > .page__head');
+      head ? head.after(box) : document.getElementById('page-yard')?.prepend(box);
+    }
+    return box;
+  }
+
+  function renderYard() {
+    const box = yardBox(); if (!box) return;
+    const now = Date.now();
+    const paid = (s) => s.paidUntil && new Date(s.paidUntil).getTime() > now;
+    const soon = (s) => paid(s) && new Date(s.paidUntil).getTime() - now < 7 * 864e5;
+    const on = yard.shops.filter((s) => s.active);
+    const tabs = [['all', 'Все', yard.shops.length], ['on', 'Подключены', on.length], ['off', 'Отключены', yard.shops.length - on.length], ['paid', 'С подпиской', yard.shops.filter(paid).length], ['nopay', 'Без подписки', yard.shops.filter((s) => !paid(s)).length]];
+    const filt = { all: () => true, on: (s) => s.active, off: (s) => !s.active, paid, nopay: (s) => !paid(s) }[yard.tab];
+    const rows = yard.shops.filter(filt).sort((a, b) => Number(b.active) - Number(a.active) || String(a.name).localeCompare(String(b.name), 'ru'));
+    const pendingApps = yard.apps.filter((a) => a.status === 'pending').length;
+    box.innerHTML = `
+      <div class="ozkgrid">
+        ${kpi('Подключено магазинов', `${fmt(on.length)} из ${fmt(yard.shops.length)}`, `отключено: ${fmt(yard.shops.length - on.length)}`)}
+        ${kpi('С подпиской', fmt(yard.shops.filter(paid).length), `заканчивается за 7 дней: ${fmt(yard.shops.filter(soon).length)}`)}
+        ${kpi('Оборот двора', money(yard.turnover?.turnover), `${fmt(yard.turnover?.orderCount)} заказов · комиссия 0 ₸`, '#10893E')}
+        ${kpi('Новые заявки', fmt(pendingApps), pendingApps ? 'ниже → вкладка «Заявки»' : 'нет новых', pendingApps ? '#A35A00' : '')}
+      </div>
+      ${yard.msg ? `<div class="panel" style="background:#FFF7E0;border-color:#F3D98B">${esc(yard.msg)}</div>` : ''}
+      <div class="panel">
+        <div class="oztabs">${tabs.map(([k, l, n]) => `<button data-ytab="${k}" class="${yard.tab === k ? 'on' : ''}">${esc(l)} <b>${fmt(n)}</b></button>`).join('')}</div>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Магазин</th><th>Владелец</th><th>Радиус</th><th>Подписка</th><th>Статус</th><th></th></tr></thead><tbody>
+        ${rows.map((s) => `<tr style="opacity:${s.active ? 1 : 0.6}">
+          <td><div style="display:flex;gap:10px;align-items:center"><span class="ozava" style="background:${s.photo ? `url('${esc(s.photo)}') center/cover` : '#5BA332'}">${s.photo ? '' : esc(String(s.name || '?').charAt(0).toUpperCase())}</span><b>${esc(s.name)}</b></div></td>
+          <td>${esc(s.payeeName || '')} ${esc(s.payeeSurname || '')}<div style="font-size:12px;color:var(--text-muted)">${esc(maskPhone(s.phone))}</div></td>
+          <td>${fmt(s.radiusMeters)} м</td>
+          <td>${paid(s) ? pill('до ' + dateRu(s.paidUntil), soon(s) ? '#FFF4E0' : '#E3F6EA', soon(s) ? '#A35A00' : '#10893E') : pill('нет подписки', '#F2F4F7', '#5B6878')}</td>
+          <td><button class="ozswitch ${s.active ? 'on' : ''}" data-yactive="${esc(s.id)}" data-val="${s.active ? '0' : '1'}" aria-label="Подключить или отключить"><i></i></button> <span style="font-size:13px">${s.active ? 'Подключён' : 'Отключён'}</span></td>
+          <td><button class="btn btn--ghost" data-ysub="${esc(s.id)}">+1 месяц</button></td></tr>`).join('') || '<tr><td colspan="6" style="color:var(--text-muted)">Нет магазинов</td></tr>'}
+        </tbody></table></div>
+        <p class="panel__hint" style="margin:8px 0 0">Отключённый магазин сразу пропадает у покупателей. «+1 месяц» продлевает подписку от сегодняшней даты или от конца текущей. Заявки, полки, заказы и архив — ниже.</p>
+      </div>`;
+  }
+
+  async function loadYardOverview() {
+    if (!shellOn()) return;
+    const safe = (p, d) => p.catch(() => d);
+    const [shops, turnover, apps] = await Promise.all([safe(api('/yard-admin/shops'), []), safe(api('/yard-admin/turnover'), null), safe(api('/yard-admin/applications'), [])]);
+    yard = { ...yard, shops: Array.isArray(shops) ? shops : [], turnover, apps: Array.isArray(apps) ? apps : [] };
+    renderYard();
+  }
+
+  document.addEventListener('click', async (e) => {
+    const box = document.getElementById('yardOverview');
+    if (!box || !box.contains(e.target)) return;
+    const t = e.target.closest('button'); if (!t) return;
+    try {
+      if (t.dataset.ytab) { yard.tab = t.dataset.ytab; return renderYard(); }
+      if (t.dataset.yactive) {
+        const val = t.dataset.val === '1';
+        if (!val && !confirm('Отключить магазин? Покупатели перестанут его видеть.')) return;
+        await api(`/yard-admin/shops/${t.dataset.yactive}/active`, { method: 'POST', body: JSON.stringify({ active: val }) });
+      }
+      if (t.dataset.ysub) await api(`/yard-admin/shops/${t.dataset.ysub}/subscription`, { method: 'POST', body: JSON.stringify({ months: 1 }) });
+      yard.msg = '';
+      await loadYardOverview();
+    } catch (err) { yard.msg = err.message; renderYard(); }
+  });
+
+  // ------------------------------------------------------------ Курьеры
+  let cour = { list: [], today: null, sel: null };
+  const ST = { picked: ['забрал', '#E8F0FF', '#005BFF'], in_transit: ['в пути', '#E8F0FF', '#005BFF'], delivered: ['выдан', '#E3F6EA', '#10893E'] };
+
+  function courBox() {
+    let box = document.getElementById('mmCourierOverview');
+    if (!box) {
+      const pane = document.getElementById('mmCouriersPane'); if (!pane) return null;
+      box = document.createElement('div');
+      box.id = 'mmCourierOverview';
+      pane.prepend(box);
+    }
+    return box;
+  }
+
+  function renderCouriers() {
+    const box = courBox(); if (!box) return;
+    const t = cour.today?.totals || {};
+    const byId = new Map((cour.today?.couriers || []).map((c) => [c.courierId, c]));
+    const list = cour.list.filter((c) => !c.pendingRegistration).map((c) => ({ ...c, day: byId.get(c.id) || { route: [], inWork: 0, deliveredToday: 0, month: 0, monthEarned: 0 } }))
+      .sort((a, b) => (b.day.inWork + b.day.deliveredToday) - (a.day.inWork + a.day.deliveredToday) || Number(b.active) - Number(a.active));
+    const waiting = cour.list.filter((c) => c.pendingRegistration).length;
+    if (!cour.sel && list.length) cour.sel = list[0].id;
+    const cur = list.find((c) => c.id === cour.sel);
+    const docs = cur ? [
+      ['Удостоверение', cur.idPhotoUrl],
+      ['Фото лица', cur.facePhotoUrl],
+      ['ИИН', cur.iin ? '✓' : null],
+      ['Договор-оферта', cur.agreeContractAt ? 'принят ' + dateRu(cur.agreeContractAt) : null],
+      ['Реквизиты', cur.requisitesValue ? (cur.requisitesType === 'kaspi' ? 'Kaspi' : 'карта') : null],
+    ] : [];
+    box.innerHTML = `
+      <div class="ozkgrid">
+        ${kpi('На смене сегодня', fmt(t.onShift), `из ${fmt(list.length)} курьеров`)}
+        ${kpi('Сейчас в пути', fmt(t.inWork), 'заказов у курьеров', '#005BFF')}
+        ${kpi('Выдано сегодня', fmt(t.deliveredToday), 'заказов', '#10893E')}
+        ${kpi('Заявки на проверке', fmt(t.pendingApplications), waiting ? `одобрены, ждут регистрации: ${fmt(waiting)}` : 'новые курьеры', t.pendingApplications ? '#A35A00' : '')}
+      </div>
+      <div class="ozcols">
+        <div class="panel" style="margin:0;min-width:0">
+          <div class="table-wrap"><table class="table"><thead><tr><th>Курьер</th><th>Сегодня</th><th>Документы</th><th class="num">В пути</th><th class="num">Выдал сегодня</th><th class="num">За месяц</th></tr></thead><tbody>
+          ${list.map((c) => {
+            const okDocs = c.idPhotoUrl && c.facePhotoUrl && c.iin;
+            const onShift = c.day.inWork + c.day.deliveredToday > 0;
+            return `<tr data-csel="${esc(c.id)}" style="cursor:pointer;background:${c.id === cour.sel ? '#F5F8FF' : ''};opacity:${c.active ? 1 : 0.55}">
+              <td><b>${esc(c.name)}</b><div style="font-size:12px;color:var(--text-muted)">${esc(c.vehicle || '—')}</div></td>
+              <td>${!c.active ? pill('заблокирован', '#FDECEE', '#C21A3E') : onShift ? pill('на смене', '#E3F6EA', '#10893E') : pill('нет заказов', '#F2F4F7', '#5B6878')}</td>
+              <td style="font-size:13px;color:${okDocs ? '#10893E' : '#A35A00'}">${okDocs ? '✓ все есть' : 'не хватает'}</td>
+              <td class="num">${fmt(c.day.inWork)}</td><td class="num">${fmt(c.day.deliveredToday)}</td><td class="num">${fmt(c.day.month)}</td></tr>`;
+          }).join('') || '<tr><td colspan="6" style="color:var(--text-muted)">Курьеров пока нет</td></tr>'}
+          </tbody></table></div>
+        </div>
+        <aside class="panel" style="margin:0">${cur ? `
+          <div style="display:flex;gap:10px;align-items:center"><span class="ozava" style="width:44px;height:44px;background:${cur.facePhotoUrl ? `url('${esc(cur.facePhotoUrl)}') center/cover` : '#005BFF'}">${cur.facePhotoUrl ? '' : esc(String(cur.name).charAt(0))}</span>
+            <div><b style="font-size:16px">${esc(cur.name)}</b><div style="font-size:12px;color:var(--text-muted)">${esc(maskPhone(cur.phone))} · ${esc(cur.vehicle || 'транспорт не указан')}</div></div></div>
+          <div class="ozkgrid ozkgrid--mini" style="grid-template-columns:repeat(3,1fr);margin:12px 0">
+            ${kpi('сегодня', fmt(cur.day.deliveredToday))}${kpi('за месяц', fmt(cur.day.month))}${kpi('заработал за месяц', money(cur.day.monthEarned))}
+          </div>
+          <b style="font-size:14px">Документы</b>
+          ${docs.map(([n, v]) => `<div class="ozline"><span>${esc(n)}</span>${v && /^https?:/.test(v) ? `<a href="${esc(v)}" target="_blank" rel="noopener">открыть фото</a>` : v ? `<span style="color:#10893E">${esc(v)}</span>` : '<span style="color:#C21A3E">нет</span>'}</div>`).join('')}
+          <div style="display:flex;align-items:center;margin-top:14px"><b style="font-size:14px">Маршрут сегодня</b></div>
+          ${cur.day.route.map((r) => { const s = ST[r.status] || [r.status, '#F2F4F7', '#5B6878']; return `<div class="ozline"><span style="color:var(--text-muted);width:44px;flex:none">${esc(timeRu(r.at))}</span><span style="flex:1">№ ${esc(r.number)} · ${esc(r.where)}</span>${pill(s[0], s[1], s[2])}</div>`; }).join('') || '<div class="ozline" style="color:var(--text-muted)">Сегодня заказов нет</div>'}
+        ` : '<span style="color:var(--text-muted)">Выберите курьера</span>'}</aside>
+      </div>`;
+  }
+
+  async function loadCourierOverview() {
+    if (!shellOn()) return;
+    const safe = (p, d) => p.catch(() => d);
+    const [list, today] = await Promise.all([safe(api('/shop-admin/couriers'), []), safe(api('/shop-admin/couriers/today'), null)]);
+    cour = { ...cour, list: Array.isArray(list) ? list : [], today };
+    renderCouriers();
+  }
+
+  document.addEventListener('click', (e) => {
+    const box = document.getElementById('mmCourierOverview');
+    if (!box || !box.contains(e.target)) return;
+    const tr = e.target.closest('[data-csel]');
+    if (tr && !e.target.closest('a')) { cour.sel = tr.dataset.csel; renderCouriers(); }
+  });
+
+  // ------------------------------------------------------------ подключение к страницам
+  function hook() {
+    if (typeof PAGE_LOADERS !== 'undefined' && PAGE_LOADERS.yard) {
+      const orig = PAGE_LOADERS.yard;
+      PAGE_LOADERS.yard = async function () { loadYardOverview().catch((e) => console.warn('Двор:', e)); return orig(); };
+    }
+    if (typeof window.loadMyMarketCouriers === 'function') {
+      const orig = window.loadMyMarketCouriers;
+      window.loadMyMarketCouriers = async function () { loadCourierOverview().catch((e) => console.warn('Курьеры:', e)); return orig.apply(this, arguments); };
+    }
+  }
+  hook();
+})();
