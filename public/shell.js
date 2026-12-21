@@ -28,7 +28,18 @@
     ['couriers', 'Курьеры и эфиры', 'mm:couriers'],
     ['finance', 'Финансы', 'mm:finance'],
     ['analytics', 'Аналитика', 'mm:analytics'],
+    ['customers', 'Покупатели', 'page:customers'],
     ['staff', 'Сотрудники', 'page:staff'],
+  ];
+  // Меню «Товары ⌄» (как у Ozon): разделы, которые относятся к карточкам товаров.
+  const PRODUCTS_SUB = [
+    ['products', 'Список товаров'],
+    ['upload', 'Загрузка из Excel'],
+    ['catalog', 'Каталог и категории'],
+    ['showcases', 'Витрины'],
+    ['reviews', 'Отзывы и вопросы'],
+    ['staff', 'Товары от сотрудников'],
+    ['i18n', 'Переводы карточек'],
   ];
   const MORE = [
     ['wachat', 'WhatsApp', 'page:wachat'],
@@ -77,7 +88,11 @@
   function renderNav() {
     const nav = document.getElementById('mmNav'); if (!nav) return;
     const inMore = MORE.some(([k]) => k === current);
-    nav.innerHTML = NAV.map(([k, label]) => `<button data-nav="${k}" class="${k === current ? 'on' : ''}">${esc(label)}</button>`).join('')
+    const prodOn = current === 'products' || ['upload', 'catalog', 'i18n'].includes(current);
+    nav.innerHTML = NAV.map(([k, label]) => (k === 'products'
+      ? `<span class="mmmore"><button data-prodmenu class="${prodOn ? 'on' : ''}">${esc(label)} ⌄</button>
+           <span class="mmmenu" id="mmProdMenu" hidden>${PRODUCTS_SUB.map(([sk, sl]) => `<button data-nav="${sk}">${esc(sl)}</button>`).join('')}</span></span>`
+      : `<button data-nav="${k}" class="${k === current ? 'on' : ''}">${esc(label)}</button>`)).join('')
       + `<span class="mmmore"><button data-more class="${inMore ? 'on' : ''}">${inMore ? esc(MORE.find(([k]) => k === current)[1]) : 'Ещё'} ⌄</button>
          <span class="mmmenu" id="mmMoreMenu" hidden>${MORE.map(([k, label]) => `<button data-nav="${k}">${esc(label)}</button>`).join('')}</span></span>`;
   }
@@ -303,7 +318,8 @@
       const cabMenu = document.getElementById('mmCabMenu');
       const more = document.getElementById('mmMoreMenu');
       if (t.closest('#mmCabBtn')) { cabMenu.hidden = !cabMenu.hidden; renderCabMenu(); return; }
-      if (t.closest('[data-more]')) { more.hidden = !more.hidden; return; }
+      if (t.closest('[data-more]')) { more.hidden = !more.hidden; const pm = document.getElementById('mmProdMenu'); if (pm) pm.hidden = true; return; }
+      if (t.closest('[data-prodmenu]')) { const pm = document.getElementById('mmProdMenu'); if (pm) pm.hidden = !pm.hidden; if (more) more.hidden = true; return; }
       const cabBtn = t.closest('[data-cab]');
       if (cabBtn) { cabMenu.hidden = true; openCab(cabBtn.dataset.cab); return; }
       if (t.closest('[data-cabclose]') || t.id === 'mmCabBackdrop') { closeCab(false); return; }
@@ -316,6 +332,8 @@
       }
       if (cabMenu && !t.closest('.mmcab')) cabMenu.hidden = true;
       if (more && !t.closest('.mmmore')) more.hidden = true;
+      const pm = document.getElementById('mmProdMenu');
+      if (pm && !t.closest('.mmmore')) pm.hidden = true;
     });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && cab) closeCab(false); });
 

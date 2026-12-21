@@ -1,5 +1,5 @@
 import express, { Router } from 'express';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
@@ -7,6 +7,7 @@ import { SHOP_CATEGORIES, isValidShopCategory } from '../config/shopCategories';
 import { SHOP_CATALOG_CANON } from '../config/shopCatalogCanon';
 import { SHOP_TYPE_REQUIRED_FOR_SALE } from '../config/shopRules';
 import { maybeGenerateShopArticle } from '../services/shopArticle';
+import { quantityVariantsSchema, serializeJsonArray, parseQuantityVariants } from '../services/productExtras';
 import { isR2Configured, presignR2Upload, uploadPublicFile, activeStorage } from '../services/mediaStorage.service';
 import {
   STAFF_ROLES,
@@ -115,6 +116,7 @@ const PRODUCT_SELECT = {
   id: true, name: true, category: true, subcategory: true, type: true, brand: true, shopPrice: true, shopOldPrice: true,
   shopStock: true, description: true, images: true, marketImages: true, videos: true, shopActive: true, staffReview: true,
   shopArticle: true, addedByStaffId: true, updatedAt: true,
+  composition: true, sizes: true, quantityVariants: true, variantGroup: true, variantLabel: true,
 } as const;
 
 function toStaffProduct(p: any) {
@@ -137,6 +139,11 @@ function toStaffProduct(p: any) {
     article: p.shopArticle ?? null,
     addedByStaffId: p.addedByStaffId ?? null,
     updatedAt: p.updatedAt,
+    composition: p.composition ?? null,
+    sizes: Array.isArray(p.sizes) ? p.sizes : [],
+    quantityVariants: parseQuantityVariants(p.quantityVariants),
+    variantGroup: p.variantGroup ?? null,
+    variantLabel: p.variantLabel ?? null,
   };
 }
 
@@ -184,6 +191,11 @@ export const staffProductSchema = z.object({
   description: z.string().trim().max(5000).nullable().optional(),
   images: z.array(httpsUrl).max(15).optional(),
   videos: z.array(httpsUrl).max(3).optional(),
+  // Детали карточки: состав, размеры одежды, варианты количества (1/2/3 шт с ценой), подпись варианта (цвет/объём).
+  composition: z.string().trim().max(3000).nullable().optional(),
+  sizes: z.array(z.string().trim().min(1).max(12)).max(20).optional(),
+  quantityVariants: quantityVariantsSchema.nullable().optional(),
+  variantLabel: z.string().trim().max(40).nullable().optional(),
   show: z.boolean().default(false),
 });
 export type StaffProductInput = z.infer<typeof staffProductSchema>;
@@ -210,6 +222,10 @@ function fieldsFrom(d: StaffProductInput) {
   if (d.description !== undefined) data.description = d.description || null;
   if (d.images !== undefined) data.images = JSON.stringify(d.images);
   if (d.videos !== undefined) data.videos = d.videos;
+  if (d.composition !== undefined) data.composition = d.composition || null;
+  if (d.sizes !== undefined) data.sizes = [...new Set(d.sizes)];
+  if (d.quantityVariants !== undefined) data.quantityVariants = serializeJsonArray(d.quantityVariants);
+  if (d.variantLabel !== undefined) data.variantLabel = d.variantLabel || null;
   return data;
 }
 
@@ -268,6 +284,61 @@ async function saveProduct(req: express.Request, res: express.Response, existing
 
 staffRouter.post('/products', (req, res) => saveProduct(req, res, null));
 staffRouter.put('/products/:id', (req, res) => saveProduct(req, res, req.params.id));
+
+// ---------------------------------------------------------------------
+// Варианты (цвет, объём, размер): отдельные товары со своей ценой, остатком и фото,
+// связанные общим variantGroup — как вкладка «Варианты» в админке. В приложении
+// показываются кружками-переключателями с подписью variantLabel.
+// ---------------------------------------------------------------------
+staffRouter.get('/products/:id/variants', async (req, res) => {
+  const p = await prisma.product.findFirst({ where: { id: req.params.id, ...MM_BASE_WHERE }, select: PRODUCT_SELECT });
+  if (!p) return res.status(404).json({ error: 'Товар не найден' });
+  if (!p.variantGroup) return res.json({ variants: [] });
+  const rows = await prisma.product.findMany({ where: { variantGroup: p.variantGroup, ...MM_BASE_WHERE }, select: PRODUCT_SELECT, orderBy: { createdAt: 'asc' } as any });
+  res.json({ variants: rows.map(toStaffProduct) });
+});
+
+const variantCreateSchema = z.object({
+  label: z.string().trim().min(1, 'Напишите, чем отличается вариант: цвет, объём или размер').max(40),
+  currentLabel: z.string().trim().min(1).max(40).optional(),
+});
+/** Новый вариант текущего товара: копия названия, категории, бренда, описания и состава; фото, цена и остаток — свои. */
+export async function createStaffVariant(currentId: string, label: string, currentLabel: string | undefined, staffId: string) {
+  const cur = await prisma.product.findFirst({ where: { id: currentId, ...MM_BASE_WHERE }, select: { ...PRODUCT_SELECT, sku: true } });
+  if (!cur) throw Object.assign(new Error('Товар не найден'), { status: 404 });
+  const myLabel = cur.variantLabel || currentLabel;
+  if (!myLabel) throw Object.assign(new Error('Сначала подпишите этот вариант (например «Розовый» или «250 мл»)'), { status: 400 });
+  const group = cur.variantGroup ?? randomUUID();
+  if (cur.variantGroup) {
+    const same = await prisma.product.count({ where: { variantGroup: group, variantLabel: label } });
+    if (same) throw Object.assign(new Error(`Вариант «${label}» уже есть`), { status: 409 });
+  }
+  if (!cur.variantGroup || !cur.variantLabel) await prisma.product.update({ where: { id: cur.id }, data: { variantGroup: group, variantLabel: myLabel } });
+  const created = await prisma.product.create({
+    data: {
+      sku: `MM-${randomBytes(5).toString('hex').toUpperCase()}`, costPrice: 0, addedByStaffId: staffId,
+      name: cur.name, category: cur.category, subcategory: cur.subcategory, type: cur.type, brand: cur.brand,
+      description: cur.description, composition: cur.composition, sizes: cur.sizes ?? [],
+      shopPrice: cur.shopPrice, shopOldPrice: cur.shopOldPrice, shopStock: 0,
+      variantGroup: group, variantLabel: label, shopActive: false, staffReview: false,
+    } as any,
+    select: PRODUCT_SELECT,
+  });
+  return created;
+}
+staffRouter.post('/products/:id/variants', async (req, res) => {
+  const parsed = variantCreateSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Проверьте поля' });
+  try {
+    const v = await createStaffVariant(req.params.id, parsed.data.label, parsed.data.currentLabel, who(req).id);
+    logger.info({ staff: who(req).id, from: req.params.id, variant: v.id }, '[Staff] новый вариант товара');
+    res.status(201).json(toStaffProduct(v));
+  } catch (err: any) {
+    const status = Number(err?.status) || 500;
+    if (status >= 500) logger.error({ err }, '[Staff] вариант не создан');
+    res.status(status).json({ error: status >= 500 ? 'Не удалось создать вариант' : String(err.message) });
+  }
+});
 
 // ---------------------------------------------------------------------
 // Фото и видео

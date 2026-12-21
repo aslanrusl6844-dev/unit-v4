@@ -1,5 +1,5 @@
 import { UNDER_SHOWCASE_SLOT, CAROUSEL_LAST_SLOT, MAX_CAROUSEL_BANNERS, isCarouselSlot, nextCarouselSlot, normalizeTransition, normalizeCaption } from '../config/banners';
-import { financeOverview, funnelOverview, ordersOverview, reviewsOverview, pinReview, replyReview } from '../services/shopOverview.service';
+import { financeOverview, funnelOverview, ordersOverview, reviewsOverview, pinReview, replyReview, productsOverview, customersOverview } from '../services/shopOverview.service';
 import express, { Router } from 'express';
 import { put } from '@vercel/blob';
 import { env } from '../config/env';
@@ -1608,6 +1608,28 @@ function parseAnalyticsDays(req: any): number {
   const raw = Number(req.query.days);
   return raw === 30 ? 30 : 7; // по умолчанию и на любое другое значение — 7
 }
+
+/** Новая админка: к списку товаров — отзывы и продажи за 30 дней по sku. */
+shopAdminRouter.get('/overview/products', async (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await productsOverview());
+  } catch (err: any) {
+    logger.error({ err }, '[Shop Admin] GET /overview/products упал');
+    res.status(500).json({ error: 'Не удалось получить данные товаров' });
+  }
+});
+
+/** Новая админка: «Покупатели» — кто покупает, сколько заказов и на какую сумму, «Вау». */
+shopAdminRouter.get('/overview/customers', async (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await customersOverview());
+  } catch (err: any) {
+    logger.error({ err }, '[Shop Admin] GET /overview/customers упал');
+    res.status(500).json({ error: 'Не удалось получить покупателей' });
+  }
+});
 
 /** Новая админка: сводка над заказами (что собрать, кто везёт, выдано сегодня, Двор). */
 shopAdminRouter.get('/overview/orders', async (_req, res) => {

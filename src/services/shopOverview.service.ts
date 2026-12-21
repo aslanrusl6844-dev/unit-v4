@@ -224,3 +224,58 @@ export async function replyReview(id: string, text: string) {
   if (!r) throw Object.assign(new Error('Отзыв не найден'), { status: 404 });
   return prisma.shopReview.update({ where: { id }, data: { reply: t || null, replyAt: t ? new Date() : null } });
 }
+
+// ---------------------------------------------------------------- Товары
+type OrderItem = { sku?: string; name?: string; quantity?: number; price?: number };
+const parseItems = (s: string): OrderItem[] => { try { const a = JSON.parse(s); return Array.isArray(a) ? a : []; } catch { return []; } };
+
+/** Для списка товаров: отзывы (число, средняя) и продано штук за 30 дней — по sku и артикулу витрины. */
+export async function productsOverview(now = new Date()) {
+  const since = new Date(now.getTime() - 30 * 86400_000);
+  const [reviews, orders] = await Promise.all([
+    prisma.shopReview.groupBy({ by: ['sku'], _count: { sku: true }, _avg: { rating: true } }),
+    prisma.shopOrder.findMany({ where: { status: { in: PAID }, createdAt: { gte: since }, ...notTest }, select: { items: true } }),
+  ]);
+  const rev: Record<string, { count: number; avg: number | null }> = {};
+  for (const r of reviews as Array<{ sku: string; _count: { sku: number }; _avg: { rating: number | null } }>) {
+    rev[r.sku] = { count: r._count.sku, avg: r._avg.rating != null ? Math.round(r._avg.rating * 10) / 10 : null };
+  }
+  const sold: Record<string, number> = {};
+  for (const o of orders) for (const it of parseItems(o.items)) if (it.sku) sold[it.sku] = (sold[it.sku] ?? 0) + Number(it.quantity ?? 1);
+  return { reviews: rev, sold30: sold };
+}
+
+// ---------------------------------------------------------------- Покупатели
+/** Покупатели My Market: по телефону — заказы, сумма, последний заказ, город, подписка «Вау». */
+export async function customersOverview(now = new Date()) {
+  const [orders, wow] = await Promise.all([
+    prisma.shopOrder.findMany({ where: { ...notTest }, select: { phone: true, customerName: true, city: true, total: true, status: true, createdAt: true, number: true }, orderBy: { createdAt: 'desc' } }),
+    prisma.wowMembership.findMany({ where: { status: 'active', endsAt: { gt: now } }, select: { phone: true, endsAt: true } }),
+  ]);
+  const wowBy = new Map(wow.map((w) => [w.phone, w.endsAt]));
+  const by = new Map<string, any>();
+  for (const o of orders) {
+    let c = by.get(o.phone);
+    if (!c) { c = { phone: o.phone, name: o.customerName, city: o.city, orders: 0, paidOrders: 0, cancelled: 0, sum: 0, lastAt: o.createdAt, lastNumber: o.number, firstAt: o.createdAt }; by.set(o.phone, c); }
+    c.orders += 1;
+    if (PAID.includes(o.status)) { c.paidOrders += 1; c.sum += o.total; }
+    if (o.status === 'cancelled') c.cancelled += 1;
+    if (o.createdAt < c.firstAt) c.firstAt = o.createdAt;
+  }
+  const d30 = new Date(now.getTime() - 30 * 86400_000);
+  const list = [...by.values()].map((c) => ({ ...c, sum: Math.round(c.sum), wowUntil: wowBy.get(c.phone) ?? null, isNew: c.firstAt >= d30 }))
+    .sort((a, b) => b.sum - a.sum || +b.lastAt - +a.lastAt);
+  const buyers = list.filter((c) => c.paidOrders > 0);
+  const totalSum = buyers.reduce((a, c) => a + c.sum, 0);
+  return {
+    totals: {
+      customers: list.length,
+      buyers: buyers.length,
+      repeat: buyers.filter((c) => c.paidOrders >= 2).length,
+      newIn30: list.filter((c) => c.isNew).length,
+      wow: wowBy.size,
+      avgSum: buyers.length ? Math.round(totalSum / buyers.length) : 0,
+    },
+    customers: list.slice(0, 1000),
+  };
+}

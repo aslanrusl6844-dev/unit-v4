@@ -70,6 +70,7 @@ const stub: Row = {
   product: table(() => products, (r) => { products = r; }, () => ({
     sellerId: null, showcaseOnly: false, shopArchived: false, shopActive: false, staffReview: false, shopPrice: null, shopOldPrice: null,
     shopStock: 0, images: null, marketImages: null, videos: [], shopArticle: null, addedByStaffId: null, category: null, subcategory: null, type: null, brand: null, description: null,
+    composition: null, sizes: [], quantityVariants: null, variantGroup: null, variantLabel: null,
   })),
   shopWaOtpSend: {
     findMany: async () => [],
@@ -279,6 +280,35 @@ describe('Сотрудники: товары', () => {
     assert.equal(row.costPrice, 0);
     assert.equal(row.kaspiSku, undefined);
     assert.equal(row.sellerId, null);
+  });
+
+  test('детали: состав, размеры, варианты количества; вариант (цвет/объём) — отдельный товар в общей группе', async () => {
+    const token = await login();
+    const auth = { authorization: `Bearer ${token}` };
+    const c = await call('POST', '/api/staff/products', { ...full, name: 'Платье миди', composition: 'Хлопок 95%', sizes: ['S', 'M', 'M', 'L'], quantityVariants: [{ quantity: 1, unit: 'шт', price: 4795 }, { quantity: 2, unit: 'шт', price: 9000 }], show: false }, auth);
+    assert.equal(c.status, 201, JSON.stringify(c.json));
+    assert.equal(c.json.composition, 'Хлопок 95%');
+    assert.deepEqual(c.json.sizes, ['S', 'M', 'L']);
+    assert.equal(c.json.quantityVariants.length, 2);
+    const dupQty = await call('PUT', `/api/staff/products/${c.json.id}`, { name: 'Платье миди', quantityVariants: [{ quantity: 1, unit: 'шт', price: 1 }, { quantity: 1, unit: 'шт', price: 2 }] }, auth);
+    assert.equal(dupQty.status, 400);
+
+    const noLabel = await call('POST', `/api/staff/products/${c.json.id}/variants`, { label: 'Синее' }, auth);
+    assert.equal(noLabel.status, 400, 'сначала подписать текущий вариант');
+    const v = await call('POST', `/api/staff/products/${c.json.id}/variants`, { label: 'Синее', currentLabel: 'Красное' }, auth);
+    assert.equal(v.status, 201, JSON.stringify(v.json));
+    assert.equal(v.json.name, 'Платье миди');
+    assert.equal(v.json.variantLabel, 'Синее');
+    assert.equal(v.json.stock, 0);
+    assert.deepEqual(v.json.images, [], 'фото у варианта свои');
+    assert.equal(v.json.status, 'draft');
+    const orig = products.find((p) => p.id === c.json.id);
+    assert.equal(orig.variantLabel, 'Красное');
+    assert.equal(orig.variantGroup, v.json.variantGroup);
+    const again = await call('POST', `/api/staff/products/${c.json.id}/variants`, { label: 'Синее' }, auth);
+    assert.equal(again.status, 409);
+    const list = await call('GET', `/api/staff/products/${c.json.id}/variants`, undefined, auth);
+    assert.deepEqual(list.json.variants.map((x: Row) => x.variantLabel).sort(), ['Красное', 'Синее']);
   });
 
   test('владелец добавляет сотрудника: номер приводится к 7XXXXXXXXXX, дубль — 409, в списке номер скрыт', async () => {
