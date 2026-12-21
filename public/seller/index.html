@@ -53,6 +53,10 @@
   .st.shown{background:#E3F6EA;color:#10893E}.st.review{background:#FFF4E0;color:#A35A00}.st.draft{background:#F2F4F7;color:#5B6878}
   .fab{position:fixed;right:max(16px,calc(50% - 244px));bottom:calc(env(safe-area-inset-bottom) + 20px);height:56px;padding:0 22px;border-radius:28px;border:0;background:#005BFF;color:#fff;font-weight:700;font-size:17px;box-shadow:0 8px 24px rgba(0,91,255,.35);cursor:pointer}
   .empty{text-align:center;color:#5B6878;padding:40px 16px}
+  .newcard{background:#fff;border:2px dashed #9AA5B1;border-radius:16px;padding:14px;display:flex;gap:12px;align-items:center;width:100%;cursor:pointer;color:#005BFF;font-size:16px;font-weight:700;text-align:left}
+  .newcard i{width:56px;height:56px;border-radius:12px;background:#E8F0FF;display:flex;align-items:center;justify-content:center;font-size:30px;font-style:normal;flex:none}
+  .newcard small{display:block;color:#5B6878;font-weight:400;font-size:13px;margin-top:2px}
+  .item.fresh{box-shadow:0 0 0 2px #10893E}
   .media{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
   .tile{aspect-ratio:1;border-radius:12px;background:#EEF0F2 center/cover no-repeat;position:relative;overflow:hidden;border:0;padding:0;cursor:pointer;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;transition:transform .12s,box-shadow .12s}
   .tile.drag{transform:scale(1.08);box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:2;outline:3px solid #005BFF}
@@ -213,7 +217,7 @@
     set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* приватный режим */ } },
   };
   const MAX_IMAGES = 15, MAX_VIDEOS = 3;
-  const S = { token: store.get('mmStaffToken'), me: null, tab: 'all', q: '', list: [], counts: {}, catalog: null, edit: null, cat: null, timer: null };
+  const S = { token: store.get('mmStaffToken'), me: null, tab: store.get('mmStaffTab') || 'shown', fresh: null, q: '', list: [], counts: {}, catalog: null, edit: null, cat: null, timer: null };
 
   function show(id) { document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === id)); window.scrollTo(0, 0); }
   function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => { el.style.display = 'none'; }, 2600); }
@@ -284,30 +288,37 @@
     ['Выйти', () => logout(false), 'ghost'], ['Закрыть', null, 'ghost']]));
 
   // ------------------------------------------------------------ список
-  const TABS = [['all', 'Все'], ['shown', 'Показаны'], ['review', 'На проверке'], ['draft', 'Черновики']];
-  const ST = { shown: 'Показан', review: 'Проверка', draft: 'Черновик' };
+  // Товары разложены по разделам: в продаже / черновики / на проверке; «Все» — последним.
+  const TABS = [['shown', 'В продаже'], ['draft', 'Черновики'], ['review', 'На проверке'], ['all', 'Все']];
+  const TAB_NAME = { shown: 'В продаже', draft: 'Черновики', review: 'На проверке', all: 'Все' };
+  const ST = { shown: 'В продаже', review: 'Проверка', draft: 'Черновик' };
   function renderChips() {
     $('chips').innerHTML = TABS.map(([k, n]) => `<button class="chip ${S.tab === k ? 'on' : ''}" data-tab="${k}">${n}<b>${S.counts[k] ?? ''}</b></button>`).join('');
   }
-  $('chips').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; loadList(); } });
+  $('chips').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; store.set('mmStaffTab', S.tab); S.fresh = null; loadList(); } });
   $('q').addEventListener('input', () => { clearTimeout(S.timer); S.timer = setTimeout(() => { S.q = $('q').value.trim(); loadList(); }, 300); });
   async function loadList() {
     renderChips();
     try {
       const r = await api(`/products?status=${S.tab}&q=${encodeURIComponent(S.q)}`);
       S.list = r.products; S.counts = r.counts; renderChips();
-      $('list').innerHTML = S.list.length ? S.list.map((p) => `
-        <button class="item" data-id="${esc(p.id)}">
+      const hints = { shown: 'Товары, которые видят покупатели', draft: 'Не показаны в приложении — допишите и нажмите «Сохранить»', review: 'Ждут проверки владельца', all: 'Все товары My Market' };
+      const add = S.q ? '' : `<button class="newcard" data-new="1"><i>＋</i><span>Новый товар<small>${esc(hints[S.tab] || '')}</small></span></button>`;
+      $('list').innerHTML = add + (S.list.length ? S.list.map((p) => `
+        <button class="item ${p.id === S.fresh ? 'fresh' : ''}" data-id="${esc(p.id)}">
           <span class="thumb" style="${p.cover ? `background-image:url('${esc(p.cover)}')` : ''}"></span>
           <span style="flex:1;min-width:0">
             <span class="nm">${esc(p.name)}</span>
             <span class="sub" style="display:block">${esc([p.category, p.type].filter(Boolean).join(' › ') || 'без категории')}</span>
             <span class="meta"><b>${p.price != null ? fmt(p.price) + ' ₸' : '— ₸'}</b><span style="color:#5B6878">${fmt(p.stock)} шт</span>${p.images.length ? '' : '<span style="color:#C21A3E;font-size:13px">нет фото</span>'}<span class="st ${p.status}">${ST[p.status]}</span></span>
           </span>
-        </button>`).join('') : `<div class="empty">${S.q ? 'Ничего не нашлось' : 'Здесь пока пусто. Нажмите «+ Товар».'}</div>`;
+        </button>`).join('') : `<div class="empty">${S.q ? 'Ничего не нашлось' : `В разделе «${esc(TAB_NAME[S.tab])}» пока пусто`}</div>`);
     } catch (e) { $('list').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
   }
-  $('list').addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) openEdit(S.list.find((p) => p.id === b.dataset.id)); });
+  $('list').addEventListener('click', (e) => {
+    if (e.target.closest('[data-new]')) return openEdit(null);
+    const b = e.target.closest('[data-id]'); if (b) openEdit(S.list.find((p) => p.id === b.dataset.id));
+  });
   $('addBtn').addEventListener('click', () => openEdit(null));
 
   // ------------------------------------------------------------ карточка
@@ -638,7 +649,11 @@
     try {
       const r = await api(S.edit.id ? `/products/${S.edit.id}` : '/products', { method: S.edit.id ? 'PUT' : 'POST', body: JSON.stringify(body) });
       S.edit.dirty = false;
-      toast(r.status === 'shown' ? 'Сохранено — товар в приложении' : r.status === 'review' ? 'Сохранено — ждёт проверки владельца' : 'Сохранено в черновики');
+      toast(r.status === 'shown' ? 'Сохранено — товар в разделе «В продаже»' : r.status === 'review' ? 'Сохранено — в разделе «На проверке»' : 'Сохранено — в разделе «Черновики»');
+      // Открываем раздел, куда попал товар, и подсвечиваем его.
+      if (TAB_NAME[r.status]) { S.tab = r.status; store.set('mmStaffTab', S.tab); }
+      S.fresh = r.id;
+      S.q = ''; $('q').value = '';
       show('sList'); loadList();
     } catch (e) { msg('editMsg', e.message); }
     finally { $('saveBtn').disabled = $('draftBtn').disabled = false; }
