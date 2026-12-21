@@ -351,6 +351,167 @@
     if (b.dataset.pgo === 'banners') document.getElementById('mymarketBannersTitle')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
 
+  // ------------------------------------------------------------ Финансы и Аналитика (как «Баланс» и «Воронка продаж» Ozon)
+  const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const almatyNow = () => new Date(Date.now() + (new Date().getTimezoneOffset() + 300) * 60000);
+  function periodRange(key) {
+    const t = almatyNow();
+    if (key === 'month') return [ymd(new Date(t.getFullYear(), t.getMonth(), 1)), ymd(t)];
+    if (key === 'prevmonth') return [ymd(new Date(t.getFullYear(), t.getMonth() - 1, 1)), ymd(new Date(t.getFullYear(), t.getMonth(), 0))];
+    const days = key === '30' ? 30 : 7;
+    return [ymd(new Date(t.getFullYear(), t.getMonth(), t.getDate() - days + 1)), ymd(t)];
+  }
+  const PERIODS = [['7', '7 дней'], ['30', '30 дней'], ['month', 'Этот месяц'], ['prevmonth', 'Прошлый месяц']];
+  const periodSeg = (attr, cur) => `<div class="oztabs" style="margin:0">${PERIODS.map(([k, l]) => `<button ${attr}="${k}" class="${cur === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const dShort = (s) => new Date(s + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+  function boxIn(id, tabId) {
+    let box = document.getElementById(id);
+    if (!box) {
+      const tab = document.getElementById(tabId); if (!tab) return null;
+      box = document.createElement('div');
+      box.id = id;
+      tab.prepend(box);
+    }
+    return box;
+  }
+  function nextFriday() {
+    const t = almatyNow();
+    const add = (5 - t.getDay() + 7) % 7;
+    return new Date(t.getFullYear(), t.getMonth(), t.getDate() + add);
+  }
+
+  let fin = { period: '30', data: null, hist: 'all', err: '' };
+  function renderFinance() {
+    const box = boxIn('mmFinanceOverview', 'mymarketFinanceTab'); if (!box) return;
+    const f = fin.data;
+    if (!f) { box.innerHTML = `<div class="panel">${fin.err ? `<p style="color:#C21A3E">${esc(fin.err)}</p>` : '<p style="color:var(--text-muted)">Считаем деньги…</p>'}</div>`; return; }
+    const fr = nextFriday();
+    const hist = f.history.filter((h) => fin.hist === 'all' || (fin.hist === 'in' ? h.amount > 0 : h.amount < 0));
+    box.innerHTML = `
+      <div class="panel" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between">
+        <div><b style="font-size:18px">Баланс My Market</b><div style="font-size:13px;color:var(--text-muted)">${dShort(f.from)} — ${dShort(f.to)} · только приложение, без Kaspi/Ozon/WB</div></div>
+        ${periodSeg('data-fper', fin.period)}
+      </div>
+      <div class="ozkgrid">
+        ${kpi('Поступило', money(f.income.total), `${fmt(f.income.orders)} оплаченных заказов${f.income.wow ? ` · «Вау»: ${money(f.income.wowSum)}` : ''}`, '#10893E')}
+        ${kpi('Ждут оплаты', money(f.waiting.sum), `${fmt(f.waiting.orders)} заказов не оплачены`, f.waiting.orders ? '#F08C00' : '')}
+        ${kpi('Расходы', money(f.costs.total), `курьеры ${money(f.costs.couriers)} · креаторы ${money(f.costs.creators)}`, '#C21A3E')}
+        ${kpi('Остаётся вам', money(f.net), 'поступило − курьеры − креаторы', f.net >= 0 ? '#005BFF' : '#C21A3E')}
+      </div>
+      <div class="ozgrid2">
+        <div class="panel">
+          <b style="font-size:16px">Выплаты в пятницу, ${fr.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}</b>
+          <div class="ozline"><span>Курьерам (ещё не выплачено)</span><span style="color:var(--text-muted)">${fmt(f.payouts.couriersPendingCount)} доставок</span><b>${money(f.payouts.couriersPending)}</b></div>
+          <div class="ozline"><span>Креаторам за период</span><span></span><b>${money(f.payouts.creators)}</b></div>
+          <div class="ozline" style="border-top:2px solid #E8EBEF"><span>Всего к выплате</span><span></span><b>${money(f.payouts.couriersPending + f.payouts.creators)}</b></div>
+          <p class="panel__hint" style="margin:8px 0 0">Отметить выплату курьеру — во вкладке «Курьеры и эфиры». Доход креаторов по дням — в «Эфиры».</p>
+        </div>
+        <div class="panel">
+          <b style="font-size:16px">Из чего складывается</b>
+          <div class="ozline"><span>Оплаченные заказы</span><span style="color:var(--text-muted)">${fmt(f.income.orders)}</span><b style="color:#10893E">+${money(f.income.ordersSum)}</b></div>
+          <div class="ozline"><span>Подписка «Вау»</span><span style="color:var(--text-muted)">${fmt(f.income.wow)}</span><b style="color:#10893E">+${money(f.income.wowSum)}</b></div>
+          <div class="ozline"><span>Доставка курьерами</span><span></span><b style="color:#C21A3E">−${money(f.costs.couriers)}</b></div>
+          <div class="ozline"><span>Процент креаторам</span><span></span><b style="color:#C21A3E">−${money(f.costs.creators)}</b></div>
+          <div class="ozline" style="border-top:2px solid #E8EBEF"><span>Остаётся</span><span></span><b>${money(f.net)}</b></div>
+          <p class="panel__hint" style="margin:8px 0 0">Возвратов одобрено за период: ${fmt(f.returnsApproved)}. Себестоимость и налог 4% — в таблице «Прибыль по товарам» ниже.</p>
+        </div>
+      </div>
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b style="font-size:16px">История операций</b>
+          <div class="oztabs" style="margin:0">${[['all', 'Все'], ['in', 'Поступления'], ['out', 'Списания']].map(([k, l]) => `<button data-fhist="${k}" class="${fin.hist === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+        <div class="table-wrap"><table class="table"><thead><tr><th>Дата</th><th>Операция</th><th>Кто</th><th class="num">Сумма</th></tr></thead><tbody>
+          ${hist.map((h) => `<tr><td>${dateRu(h.at)} ${timeRu(h.at)}</td><td>${esc(h.op)}</td><td>${esc(h.who)}</td><td class="num"><b style="color:${h.amount >= 0 ? '#10893E' : '#C21A3E'}">${h.amount >= 0 ? '+' : '−'}${money(Math.abs(h.amount))}</b></td></tr>`).join('') || '<tr><td colspan="4" style="color:var(--text-muted)">За этот период операций нет</td></tr>'}
+        </tbody></table></div>
+      </div>`;
+  }
+  async function loadFinanceOverview() {
+    if (!shellOn()) return;
+    const [from, to] = periodRange(fin.period);
+    if (!fin.data) renderFinance();
+    try { fin.data = await api(`/shop-admin/overview/finance?from=${from}&to=${to}`); fin.err = ''; } catch (e) { fin.data = null; fin.err = 'Не удалось посчитать: ' + (e?.message || e); }
+    renderFinance();
+  }
+
+  let fun = { period: '7', data: null, err: '', at: 0 };
+  const pctOf = (a, b) => (b > 0 ? Math.round((a / b) * 1000) / 10 : null);
+  function delta(cur, prev) {
+    if (!prev) return cur ? '<span style="color:#10893E">новое</span>' : '<span style="color:var(--text-muted)">—</span>';
+    const d = Math.round(((cur - prev) / prev) * 100);
+    return `<span style="color:${d >= 0 ? '#10893E' : '#C21A3E'}">${d >= 0 ? '▲' : '▼'} ${Math.abs(d)}%</span>`;
+  }
+  function chartSvg(ch) {
+    const n = ch.current.length; if (!n) return '';
+    const max = Math.max(1, ...ch.current, ...ch.previous);
+    const W = 1200, H = 240, P = 28, step = (W - P * 2) / Math.max(1, n - 1);
+    const pts = (arr) => arr.map((v, i) => `${(P + i * step).toFixed(1)},${(H - P - (v / max) * (H - P * 2)).toFixed(1)}`).join(' ');
+    const every = Math.ceil(n / 8);
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">
+      <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="#E8EBEF"/>
+      <polyline points="${pts(ch.previous)}" fill="none" stroke="#B9C2CC" stroke-width="2" stroke-dasharray="5 4"/>
+      <polyline points="${pts(ch.current)}" fill="none" stroke="#005BFF" stroke-width="2.5"/>
+      ${ch.current.map((v, i) => `<circle cx="${(P + i * step).toFixed(1)}" cy="${(H - P - (v / max) * (H - P * 2)).toFixed(1)}" r="3" fill="#005BFF"><title>${dShort(ch.labels[i])}: ${money(v)}</title></circle>`).join('')}
+      ${ch.labels.map((l, i) => (i % every === 0 ? `<text x="${(P + i * step).toFixed(1)}" y="${H - 6}" font-size="11" text-anchor="middle" fill="#5B6878">${dShort(l)}</text>` : '')).join('')}
+      <text x="${P}" y="14" font-size="11" fill="#5B6878">макс. ${money(max)} в день</text>
+    </svg>`;
+  }
+  function renderFunnel() {
+    const box = boxIn('mmFunnelOverview', 'mymarketAnalyticsTab'); if (!box) return;
+    const v = fun.data;
+    if (!v) { box.innerHTML = `<div class="panel">${fun.err ? `<p style="color:#C21A3E">${esc(fun.err)}</p>` : '<p style="color:var(--text-muted)">Считаем воронку…</p>'}</div>`; return; }
+    const c = v.current, p = v.previous;
+    const steps = [['Искали в приложении', c.search, p.search, null], ['Открыли карточку', c.view, p.view, null], ['Положили в корзину', c.cart, p.cart, pctOf(c.cart, c.view)], ['Оформили заказ', c.orders, p.orders, pctOf(c.orders, c.cart)], ['Оплатили', c.paid, p.paid, pctOf(c.paid, c.orders)]];
+    const top = Math.max(1, ...steps.map((s) => s[1]));
+    box.innerHTML = `
+      <div class="panel" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between">
+        <div><b style="font-size:18px">Воронка продаж</b><div style="font-size:13px;color:var(--text-muted)">${dShort(v.from)} — ${dShort(v.to)} · сравнение с прошлыми ${fmt(v.days)} дн.</div></div>
+        ${periodSeg('data-vper', fun.period)}
+      </div>
+      <div class="ozkgrid">
+        ${kpi('Заказано на сумму', money(c.revenue), `${delta(c.revenue, p.revenue)} к прошлому периоду`)}
+        ${kpi('Заказов', fmt(c.orders), `${delta(c.orders, p.orders)} · оплачено ${fmt(c.paid)}`)}
+        ${kpi('Средний чек', money(c.avgCheck), delta(c.avgCheck, p.avgCheck))}
+        ${kpi('Из эфиров креаторов', fmt(c.fromCreators), c.orders ? `${pctOf(c.fromCreators, c.orders)}% заказов` : 'заказов нет', '#7A3FF2')}
+      </div>
+      <div class="ozgrid2">
+        <div class="panel">
+          <b style="font-size:16px">Путь покупателя</b>
+          ${steps.map(([l, n, pr, conv], i) => `
+            <div class="ozfun">
+              <div class="ozfun__row"><span>${esc(l)}</span>${conv != null ? `<small>конверсия ${conv}%</small>` : '<small></small>'}<b>${fmt(n)}</b><small>${delta(n, pr)}</small></div>
+              <div class="ozfun__bar"><i style="width:${Math.max(2, (n / top) * 100)}%;background:${['#B3CCFF', '#7FA8FF', '#4C84FF', '#005BFF', '#10893E'][i]}"></i></div>
+            </div>`).join('')}
+          <p class="panel__hint" style="margin:8px 0 0">Поиск, карточка и корзина — действия в приложении; заказы без отменённых и тестовых.</p>
+        </div>
+        <div class="panel">
+          <b style="font-size:16px">Ищут в приложении, но не находят</b>
+          <div class="table-wrap"><table class="table"><thead><tr><th>Запрос</th><th class="num">Раз</th><th class="num">Людей</th></tr></thead><tbody>
+            ${v.missing.map((m) => `<tr><td>${esc(m.query)}</td><td class="num"><b>${fmt(m.count)}</b></td><td class="num">${fmt(m.people)}</td></tr>`).join('') || '<tr><td colspan="3" style="color:var(--text-muted)">Пустых поисков нет — всё находят 👍</td></tr>'}
+          </tbody></table></div>
+          <p class="panel__hint" style="margin:8px 0 0">Это готовый список, какие товары добавить. Товаров в продаже: ${fmt(v.stock.active)}, из них без остатка: <b style="color:${v.stock.noStock ? '#C21A3E' : 'inherit'}">${fmt(v.stock.noStock)}</b>.</p>
+        </div>
+      </div>
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b style="font-size:16px">Заказано на сумму по дням</b>
+          <span style="font-size:12px;color:var(--text-muted)"><span style="color:#005BFF">━</span> этот период &nbsp; <span style="color:#B9C2CC">┅</span> прошлый</span></div>
+        ${chartSvg(v.chart)}
+      </div>`;
+  }
+  async function loadFunnelOverview(force) {
+    if (!shellOn()) return;
+    if (!force && fun.data && Date.now() - fun.at < 60000) return; // переключение подвкладок ниже не пересчитывает воронку
+    if (!fun.data) renderFunnel();
+    const [from, to] = periodRange(fun.period);
+    try { fun.data = await api(`/shop-admin/overview/funnel?from=${from}&to=${to}`); fun.err = ''; fun.at = Date.now(); } catch (e) { fun.data = null; fun.err = 'Не удалось посчитать: ' + (e?.message || e); }
+    renderFunnel();
+  }
+
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.fper && document.getElementById('mmFinanceOverview')?.contains(b)) { fin.period = b.dataset.fper; fin.data = null; loadFinanceOverview(); }
+    if (b.dataset.fhist && document.getElementById('mmFinanceOverview')?.contains(b)) { fin.hist = b.dataset.fhist; renderFinance(); }
+    if (b.dataset.vper && document.getElementById('mmFunnelOverview')?.contains(b)) { fun.period = b.dataset.vper; fun.data = null; loadFunnelOverview(true); }
+  });
+
   // ------------------------------------------------------------ подключение к страницам
   function hook() {
     if (typeof PAGE_LOADERS !== 'undefined' && PAGE_LOADERS.yard) {
@@ -371,6 +532,14 @@
       window.loadMyMarketPrices = async function () {
         try { return await orig.apply(this, arguments); } finally { loadPromoOverview().catch((e) => console.warn('Цены и акции:', e)); }
       };
+    }
+    if (typeof window.loadMyMarketFinance === 'function') {
+      const orig = window.loadMyMarketFinance;
+      window.loadMyMarketFinance = async function () { loadFinanceOverview().catch((e) => console.warn('Финансы:', e)); return orig.apply(this, arguments); };
+    }
+    if (typeof window.loadMyMarketAnalytics === 'function') {
+      const orig = window.loadMyMarketAnalytics;
+      window.loadMyMarketAnalytics = async function () { loadFunnelOverview().catch((e) => console.warn('Аналитика:', e)); return orig.apply(this, arguments); };
     }
   }
   hook();
