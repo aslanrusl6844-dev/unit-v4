@@ -268,6 +268,89 @@
     }
   });
 
+
+  // ------------------------------------------------------------ Цены и акции
+  let promo = { tab: 'banners', banners: [], showcases: [], wow: null };
+  const SHOWCASE_TYPE = { brand: 'Бренд', shop: 'Магазин', market: 'Магазин у дома', clothes: 'Мир одежды' };
+
+  function promoBox() {
+    let box = document.getElementById('mmPromoOverview');
+    if (!box) {
+      const tab = document.getElementById('mymarketPricesTab'); if (!tab) return null;
+      box = document.createElement('div');
+      box.id = 'mmPromoOverview';
+      tab.prepend(box);
+    }
+    return box;
+  }
+
+  function discountRows() {
+    const list = (typeof myMarketProductsCache !== 'undefined' ? myMarketProductsCache : []) || [];
+    return list
+      .filter((p) => p.shopActive && p.shopPrice && p.shopOldPrice && p.shopOldPrice > p.shopPrice)
+      .map((p) => ({ name: p.name, price: p.shopPrice, old: p.shopOldPrice, pct: Math.round((1 - p.shopPrice / p.shopOldPrice) * 100), article: p.shopArticle || p.sku }))
+      .sort((a, b) => b.pct - a.pct);
+  }
+
+  function renderPromo() {
+    const box = promoBox(); if (!box) return;
+    const disc = discountRows();
+    const activeBanners = promo.banners.filter((b) => b.active && b.imageUrl);
+    const pub = promo.showcases.filter((s) => s.published);
+    const brands = promo.showcases.filter((s) => s.type === 'brand');
+    const avg = disc.length ? Math.round(disc.reduce((a, d) => a + d.pct, 0) / disc.length) : 0;
+    const wowOn = promo.wow ? promo.wow.filter((p) => p.enabled).length : null;
+    const tabs = [['banners', 'Баннеры на главной', promo.banners.length], ['brands', 'Витрины', promo.showcases.length], ['discounts', 'Скидки', disc.length]];
+    let body = '';
+    if (promo.tab === 'banners') {
+      body = `<div class="ozpromo">${promo.banners.map((b) => `
+        <div class="ozpromo__card">
+          <div class="ozpromo__img" style="${b.imageUrl ? `background-image:url('${esc(b.imageUrl)}')` : ''}">${b.imageUrl ? '' : '<span>нет картинки</span>'}<small>Место ${fmt(b.slot + 1)}</small></div>
+          <div style="padding:10px 12px;font-size:13px">
+            <div style="display:flex;gap:6px;align-items:center">${b.active && b.imageUrl ? pill('Показан', '#E3F6EA', '#10893E') : pill('Выключен', '#F2F4F7', '#5B6878')}<b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(b.title || 'без заголовка')}</b></div>
+            <div style="color:var(--text-muted);margin-top:4px">${b.linkType === 'sku' ? 'Ведёт на товар ' + esc(b.linkValue || '') : b.linkType === 'category' ? 'Ведёт в категорию «' + esc(b.linkValue || '') + '»' : 'Без ссылки'}</div>
+          </div>
+        </div>`).join('')}</div>
+        <p class="panel__hint" style="margin:8px 0 0">Изменить картинку, текст и ссылку — в блоке «Баннеры главной приложения» ниже. <button class="btn btn--ghost" data-pgo="banners">Перейти к баннерам ↓</button></p>`;
+    } else if (promo.tab === 'brands') {
+      body = `<div class="ozpromo ozpromo--brands">${promo.showcases.map((s) => `
+        <div class="ozpromo__card" style="display:flex;gap:12px;align-items:center;padding:12px">
+          <span class="ozava" style="width:52px;height:52px;border-radius:26px;background:${s.logoUrl ? `#fff url('${esc(s.logoUrl)}') center/cover` : '#1F2A44'};border:1px solid #E8EBEF">${s.logoUrl ? '' : esc(String(s.title || '?').slice(0, 2))}</span>
+          <div style="flex:1;min-width:0"><b>${esc(s.title)}</b><div style="font-size:12px;color:var(--text-muted)">${esc(SHOWCASE_TYPE[s.type] || s.type)} · ${fmt(s._count?.products)} товаров · ${fmt(s._count?.collections)} подборок</div>
+            <div style="margin-top:4px">${s.published ? pill('в приложении', '#E3F6EA', '#10893E') : pill('скрыта', '#F2F4F7', '#5B6878')}</div></div>
+        </div>`).join('') || '<p style="color:var(--text-muted)">Витрин пока нет</p>'}</div>
+        <p class="panel__hint" style="margin:8px 0 0">Витрины брендов — ряд кружков под баннером в приложении. Создать и изменить — во вкладке «Витрины». <button class="btn btn--ghost" data-nav="showcases">Открыть «Витрины»</button></p>`;
+    } else {
+      body = `<div class="table-wrap"><table class="table"><thead><tr><th>Товар</th><th class="num">Цена</th><th class="num">Было</th><th class="num">Скидка</th></tr></thead><tbody>
+        ${disc.slice(0, 50).map((d) => `<tr><td>${esc(d.name)}<div style="font-size:12px;color:var(--text-muted)">арт. ${esc(d.article)}</div></td><td class="num"><b>${money(d.price)}</b></td><td class="num" style="text-decoration:line-through;color:var(--text-muted)">${money(d.old)}</td><td class="num">${pill('−' + d.pct + '%', '#FDECEE', '#C21A3E')}</td></tr>`).join('') || '<tr><td colspan="4" style="color:var(--text-muted)">Нет товаров со старой ценой. Поставьте «Старую цену» в таблице цен ниже — в приложении появится скидка.</td></tr>'}
+        </tbody></table></div>${disc.length > 50 ? `<p class="panel__hint">Показаны 50 из ${fmt(disc.length)}.</p>` : ''}`;
+    }
+    box.innerHTML = `
+      <div class="ozkgrid">
+        ${kpi('Баннеры на главной', `${fmt(activeBanners.length)} из ${fmt(promo.banners.length)}`, 'показываются сейчас')}
+        ${kpi('Витрины в приложении', `${fmt(pub.length)} из ${fmt(promo.showcases.length)}`, `брендов: ${fmt(brands.length)}`)}
+        ${kpi('Товары со скидкой', fmt(disc.length), disc.length ? `в среднем −${avg}%` : 'нет старых цен', disc.length ? '#C21A3E' : '')}
+        ${kpi('Подписка «Вау»', wowOn == null ? '—' : fmt(wowOn), 'товаров со скидкой «Вау»', '#7A3FF2')}
+      </div>
+      <div class="panel"><div class="oztabs">${tabs.map(([k, l, n]) => `<button data-ptab="${k}" class="${promo.tab === k ? 'on' : ''}">${esc(l)} <b>${fmt(n)}</b></button>`).join('')}</div>${body}</div>`;
+  }
+
+  async function loadPromoOverview() {
+    if (!shellOn()) return;
+    const safe = (p, d) => p.catch(() => d);
+    const [banners, showcases, wow] = await Promise.all([safe(api('/shop-admin/banners'), []), safe(api('/shop-admin/showcases'), []), safe(api('/shop-admin/wow/products'), null)]);
+    promo = { ...promo, banners: Array.isArray(banners) ? banners : [], showcases: Array.isArray(showcases) ? showcases : [], wow: Array.isArray(wow) ? wow : null };
+    renderPromo();
+  }
+
+  document.addEventListener('click', (e) => {
+    const box = document.getElementById('mmPromoOverview');
+    if (!box || !box.contains(e.target)) return;
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.ptab) { promo.tab = b.dataset.ptab; renderPromo(); }
+    if (b.dataset.pgo === 'banners') document.getElementById('mymarketBannersTitle')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
   // ------------------------------------------------------------ подключение к страницам
   function hook() {
     if (typeof PAGE_LOADERS !== 'undefined' && PAGE_LOADERS.yard) {
@@ -281,6 +364,13 @@
     if (typeof window.loadMmCreators === 'function') {
       const orig = window.loadMmCreators;
       window.loadMmCreators = async function () { loadLiveOverview().catch((e) => console.warn('Эфиры:', e)); return orig.apply(this, arguments); };
+    }
+    if (typeof window.loadMyMarketPrices === 'function') {
+      const orig = window.loadMyMarketPrices;
+      // Сначала прежняя вкладка (она грузит товары), потом обзор — скидки считаются из тех же товаров.
+      window.loadMyMarketPrices = async function () {
+        try { return await orig.apply(this, arguments); } finally { loadPromoOverview().catch((e) => console.warn('Цены и акции:', e)); }
+      };
     }
   }
   hook();

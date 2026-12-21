@@ -645,3 +645,8 @@ body.mm-cab:not([data-mmcab="TEEZ"]) #syncTeezBtn, body.mm-cab .topbar__actions 
 .ozday.future { opacity: 0.45; }
 .ozday.sel { background: #005BFF; border-color: #005BFF; }
 .ozday.sel b, .ozday.sel small { color: #FFFFFF; }
+.ozpromo { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.ozpromo--brands { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.ozpromo__card { border: 1px solid #E8EBEF; border-radius: 14px; overflow: hidden; background: #FFFFFF; }
+.ozpromo__img { aspect-ratio: 16 / 7; background: #EEF0F2 center/cover no-repeat; position: relative; display: flex; align-items: center; justify-content: center; color: #9AA5B1; font-size: 12px; }
+.ozpromo__img small { position: absolute; left: 8px; top: 8px; background: rgba(0,0,0,0.55); color: #FFFFFF; border-radius: 6px; padding: 1px 6px; font-size: 11px; }
