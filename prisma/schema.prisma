@@ -488,9 +488,12 @@ model ShopOrder {
   // и по какой подписке. 0 / null — заказ без скидки «Вау».
   wowDiscount       Float   @default(0)
   membershipId      String?
+  // Покупка из эфира / видео креатора: первый креатор в заказе (подробно — в items: creatorId, creatorPct, liveId).
+  creatorId         String?
 
   @@index([archived])
   @@index([membershipId])
+  @@index([creatorId, createdAt])
 }
 
 // Курьер My Market — работает только через API приложения (x-app-key),
