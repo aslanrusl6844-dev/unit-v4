@@ -31,6 +31,7 @@
     ['staff', 'Сотрудники', 'page:staff'],
   ];
   const MORE = [
+    ['wachat', 'WhatsApp', 'page:wachat'],
     ['catalog', 'Каталог', 'mm:catalog'],
     ['wow', 'Подписка «Вау»', 'mm:wow'],
     ['returns', 'Возвраты', 'mm:returns'],
@@ -263,6 +264,7 @@
         <button class="mmtop__logo" data-nav="home" aria-label="Главная My Market"><b>MY MARKET</b><span>Seller</span></button>
         <div class="mmtop__right">
           <div class="mmcab"><button id="mmCabBtn" class="mmcab__btn" aria-haspopup="true">My Market ⌄</button><div class="mmcab__menu" id="mmCabMenu" hidden></div></div>
+          <button class="mmtop__help mmtop__wa" data-nav="wachat" title="Переписка с клиентами в WhatsApp">💬 WhatsApp<span id="mmWaBadge" hidden></span></button>
           <a class="mmtop__help" href="/seller/" target="_blank" rel="noopener" title="Телефонная админка для сотрудников">📱 Для телефона</a>
         </div>
       </div>

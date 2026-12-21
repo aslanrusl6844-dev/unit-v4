@@ -30,6 +30,7 @@ import { liveAdminRouter, liveRouter } from './routes/live.routes';
 import { telegramAgentRouter } from './routes/telegramAgent.routes';
 import { ozonBotRouter } from './routes/ozonBot.routes';
 import { whatsappRouter } from './routes/whatsapp.routes';
+import { waChatRouter } from './routes/waChat.routes';
 import { shopRouter } from './routes/shop.routes';
 import { shopAdminRouter } from './routes/shopAdmin.routes';
 import { shopMediaRouter } from './routes/shopMedia.routes';
@@ -220,6 +221,7 @@ app.use('/api/push-admin', pushAdminRouter);
 app.use('/api/telegram-agent', telegramAgentRouter);
 app.use('/api/ozon-bot', ozonBotRouter);
 app.use('/api/whatsapp', whatsappRouter);
+app.use('/api/wa-chat', waChatRouter);
 // Оптовики раздела «Товары» — полки по оптовикам, перенос товара, накладные (PDF/ZIP).
 app.use('/api/wholesalers', wholesalersRouter);
 
