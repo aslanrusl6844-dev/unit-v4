@@ -88,7 +88,7 @@ staffRouter.get('/catalog', (_req, res) => {
 // ---------------------------------------------------------------------
 // Товары My Market
 // ---------------------------------------------------------------------
-export type StaffStatus = 'shown' | 'review' | 'draft';
+export type StaffStatus = 'shown' | 'review' | 'removed' | 'draft';
 
 export function parseImages(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -100,9 +100,10 @@ export function parseImages(raw: string | null | undefined): string[] {
   }
 }
 
-export function staffStatusOf(p: { shopActive: boolean; staffReview: boolean }): StaffStatus {
+export function staffStatusOf(p: { shopActive: boolean; staffReview: boolean; shopRemovedAt?: Date | null }): StaffStatus {
   if (p.shopActive) return 'shown';
   if (p.staffReview) return 'review';
+  if (p.shopRemovedAt) return 'removed';
   return 'draft';
 }
 
@@ -116,7 +117,7 @@ const PRODUCT_SELECT = {
   id: true, name: true, category: true, subcategory: true, type: true, brand: true, shopPrice: true, shopOldPrice: true,
   shopStock: true, description: true, images: true, marketImages: true, videos: true, shopActive: true, staffReview: true,
   shopArticle: true, addedByStaffId: true, updatedAt: true,
-  composition: true, sizes: true, quantityVariants: true, variantGroup: true, variantLabel: true,
+  composition: true, sizes: true, quantityVariants: true, variantGroup: true, variantLabel: true, shopRemovedAt: true,
 } as const;
 
 function toStaffProduct(p: any) {
@@ -153,7 +154,8 @@ staffRouter.get('/products', async (req, res) => {
   const where: any = { ...MM_LIST_WHERE, AND: [] as any[] };
   if (status === 'shown') where.AND.push({ shopActive: true });
   else if (status === 'review') where.AND.push({ shopActive: false, staffReview: true });
-  else if (status === 'draft') where.AND.push({ shopActive: false, staffReview: false });
+  else if (status === 'draft') where.AND.push({ shopActive: false, staffReview: false, shopRemovedAt: null });
+  else if (status === 'removed') where.AND.push({ shopActive: false, staffReview: false, shopRemovedAt: { not: null } });
   if (q) where.AND.push({ OR: [{ name: { contains: q, mode: 'insensitive' } }, { shopArticle: { contains: q } }, { sku: { contains: q, mode: 'insensitive' } }] });
   try {
     const [rows, counts] = await Promise.all([
@@ -162,10 +164,11 @@ staffRouter.get('/products', async (req, res) => {
         prisma.product.count({ where: MM_LIST_WHERE }),
         prisma.product.count({ where: { ...MM_LIST_WHERE, shopActive: true } }),
         prisma.product.count({ where: { ...MM_LIST_WHERE, shopActive: false, staffReview: true } }),
+        prisma.product.count({ where: { ...MM_LIST_WHERE, shopActive: false, staffReview: false, shopRemovedAt: { not: null } } }),
       ]),
     ]);
-    const [all, shown, review] = counts;
-    res.json({ products: rows.map(toStaffProduct), counts: { all, shown, review, draft: Math.max(0, all - shown - review) } });
+    const [all, shown, review, removed] = counts;
+    res.json({ products: rows.map(toStaffProduct), counts: { all, shown, review, removed, draft: Math.max(0, all - shown - review - removed) } });
   } catch (err: any) {
     logger.error({ err }, '[Staff] список товаров упал');
     res.status(500).json({ error: 'Не удалось загрузить товары' });
@@ -254,10 +257,11 @@ async function saveProduct(req: express.Request, res: express.Response, existing
   if (d.show) {
     const miss = missingForShow(merged);
     if (miss.length) return res.status(400).json({ error: `Чтобы показать в приложении, заполните: ${miss.join(', ')}`, missing: miss });
-    if (staff.canPublish) Object.assign(data, { shopActive: true, staffReview: false, shopArchived: false });
+    if (staff.canPublish) Object.assign(data, { shopActive: true, staffReview: false, shopArchived: false, shopRemovedAt: null });
     else data.staffReview = true;
   } else {
     Object.assign(data, { shopActive: false, staffReview: false });
+    if (current?.shopActive) data.shopRemovedAt = new Date(); // был в продаже → «Снято с продажи», а не черновик
   }
 
   const article = await maybeGenerateShopArticle({
@@ -300,11 +304,11 @@ staffRouter.post('/products/:id/active', async (req, res) => {
   if (parsed.data.active) {
     const miss = missingForShow({ category: cur.category, type: cur.type, price: cur.shopPrice, images: parseImages(cur.images) });
     if (miss.length) return res.status(400).json({ error: `Чтобы выставить в продажу, заполните: ${miss.join(', ')}`, missing: miss });
-    data = staff.canPublish ? { shopActive: true, staffReview: false, shopArchived: false } : { staffReview: true };
+    data = staff.canPublish ? { shopActive: true, staffReview: false, shopArchived: false, shopRemovedAt: null } : { staffReview: true };
     const article = await maybeGenerateShopArticle({ currentShopArticle: cur.shopArticle ?? null, effectivePrice: cur.shopPrice, effectiveActive: data.shopActive });
     if (article) data.shopArticle = article;
   } else {
-    data = { shopActive: false, staffReview: false };
+    data = { shopActive: false, staffReview: false, shopRemovedAt: new Date() };
   }
   try {
     const saved = await prisma.product.update({ where: { id: cur.id }, data, select: PRODUCT_SELECT });
