@@ -142,7 +142,7 @@ async function listAll(post: Post) {
   return items;
 }
 
-async function readCatalog(creds: OzCreds, withAttrs: boolean): Promise<SrcProduct[]> {
+export async function readCatalog(creds: OzCreds, withAttrs: boolean): Promise<SrcProduct[]> {
   const post = ozonPoster(creds);
   const list = await listAll(post);
   const byOffer = new Map<string, SrcProduct>();

@@ -20,6 +20,7 @@ import { marginCalculatorRouter } from './routes/marginCalculator.routes';
 import { settingsRouter } from './routes/settings.routes';
 import { ozonTransferRouter } from './routes/ozonTransfer.routes';
 import { staffRouter, staffAdminRouter } from './routes/staff.routes';
+import { ozonCabinetsRouter } from './routes/ozonCabinets.routes';
 import { nichesRouter } from './routes/niches.routes';
 import { searchAnalyticsRouter } from './routes/searchAnalytics.routes';
 import { adsRouter } from './routes/ads.routes';
@@ -109,6 +110,7 @@ app.use((req, res, next) => {
   const isSyncRoute = req.url.startsWith('/api/sync/')
     || req.url.startsWith('/api/ozon-fbo')
     || req.url.startsWith('/api/ozon-returns')
+    || req.url.startsWith('/api/ozon-cabinets')
     || req.url.startsWith('/api/shop/assistant')
     || req.url.startsWith('/api/telegram-agent')
     || req.url.startsWith('/api/ozon-bot')
@@ -179,6 +181,7 @@ app.use('/api/reviews', reviewsRouter);
 app.use('/api/margin-calculator', marginCalculatorRouter);
 app.use('/api/settings', settingsRouter);
 app.use('/api/ozon-transfer', ozonTransferRouter);
+app.use('/api/ozon-cabinets', ozonCabinetsRouter); // кабинеты Ozon шторкой в «My Market ⌄»
 app.use('/api/staff', staffRouter); // телефонная админка сотрудников — вход по токену сотрудника
 app.use('/api/staff-admin', staffAdminRouter); // владелец: сотрудники, коды, товары на проверке
 app.use('/api/niches', nichesRouter);
