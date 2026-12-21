@@ -148,6 +148,8 @@ function collectRoutes(stack: any[], prefix: string, out: RouteInfo[]): void {
 const EXPECTED_PUBLIC_EXACT = ['/api/health', '/api/ops/env-handoff', '/api/kaspi/price-feed.xml', '/api/ozon-bot/webhook', '/api/whatsapp/webhook', '/api/telegram-agent/webhook', '/api/telegram-agent/scene', '/api/telegram-agent/support-idle'];
 function expectedPublic(p: string): boolean {
   if (EXPECTED_PUBLIC_EXACT.includes(p)) return true;
+  // /api/staff/* — свой вход (токен сотрудника), проверяется ниже отдельно.
+  if (p.startsWith('/api/staff/')) return true;
   return p.startsWith('/api/shop/') && p !== '/api/shop/admin' && !p.startsWith('/api/shop/admin/');
 }
 
@@ -243,6 +245,10 @@ describe('Express-приложение целиком (src/expressApp.ts)', () =
       if (r.path === '/api/ops/env-handoff' || r.path === '/api/kaspi/price-feed.xml' || r.path === '/api/ozon-bot/webhook' || r.path === '/api/whatsapp/webhook' || r.path === '/api/telegram-agent/webhook' || r.path === '/api/telegram-agent/scene' || r.path === '/api/telegram-agent/support-idle') continue; // публичные, свои тесты
       const res = await request(port, { method: r.method, path: r.path });
       assert.equal(deniedByGuard(res), false, `${r.method} ${r.path}`);
+      if (r.path.startsWith('/api/staff/') && r.path !== '/api/staff/auth/request-code' && r.path !== '/api/staff/auth/verify') {
+        assert.equal(res.status, 401, `${r.method} ${r.path}: без токена сотрудника — 401`);
+        assert.equal(res.json?.code, 'STAFF_AUTH_REQUIRED', `${r.method} ${r.path}`);
+      }
       if (r.path.startsWith('/api/shop/')) {
         assert.equal(res.status, 401, `${r.method} ${r.path}: без x-app-key приложение должно отвечать 401`);
         assert.equal(res.headers['www-authenticate'], undefined, `${r.method} ${r.path}`);

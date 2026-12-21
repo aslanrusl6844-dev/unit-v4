@@ -128,6 +128,10 @@ describe('публичные и защищённые пути (без входа
     assert.equal(isPublicApiPath('/api/shop/admin'), false);
     assert.equal(isPublicApiPath('/api/shop/admin/upload'), false);
     assert.equal(isPublicApiPath('/api/shop/products'), true);
+    // сотрудники: свой вход по токену; /api/staff-admin — обычная админка
+    assert.equal(isPublicApiPath('/api/staff/products'), true);
+    assert.equal(isPublicApiPath('/api/staff-admin'), false);
+    assert.equal(isPublicApiPath('/api/staffx/products'), false);
   });
 });
 

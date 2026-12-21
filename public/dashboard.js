@@ -110,6 +110,7 @@ const PAGE_LOADERS = {
   ads: loadAdsPage,
   demping: loadDempingPage,
   oztransfer: () => window.loadOzonTransferPage?.(),
+  staff: () => window.loadStaffPage?.(),
   notifications: loadNotificationsPage,
   broadcast: loadBroadcastPage,
   cityimages: loadCityImagesPage,
