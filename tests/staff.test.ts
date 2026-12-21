@@ -70,7 +70,7 @@ const stub: Row = {
   product: table(() => products, (r) => { products = r; }, () => ({
     sellerId: null, showcaseOnly: false, shopArchived: false, shopActive: false, staffReview: false, shopPrice: null, shopOldPrice: null,
     shopStock: 0, images: null, marketImages: null, videos: [], shopArticle: null, addedByStaffId: null, category: null, subcategory: null, type: null, brand: null, description: null,
-    composition: null, sizes: [], quantityVariants: null, variantGroup: null, variantLabel: null,
+    composition: null, sizes: [], quantityVariants: null, variantGroup: null, variantLabel: null, shopRemovedAt: null,
   })),
   shopWaOtpSend: {
     findMany: async () => [],
@@ -341,8 +341,16 @@ describe('Сотрудники: товары', () => {
     const on2 = await call('POST', `/api/staff/products/${c.json.id}/active`, { active: true }, auth);
     assert.equal(on2.json.status, 'shown');
     const off = await call('POST', `/api/staff/products/${c.json.id}/active`, { active: false }, auth);
-    assert.equal(off.json.status, 'draft');
+    assert.equal(off.json.status, 'removed', 'снятый с продажи — не черновик, а «Снято с продажи»');
     assert.equal(products.find((p) => p.id === c.json.id).shopActive, false);
+    const removedList = await call('GET', '/api/staff/products?status=removed', undefined, auth);
+    assert.deepEqual(removedList.json.products.map((p: Row) => p.id), [c.json.id]);
+    assert.equal(removedList.json.counts.removed, 1);
+    const drafts = await call('GET', '/api/staff/products?status=draft', undefined, auth);
+    assert.ok(!drafts.json.products.some((p: Row) => p.id === c.json.id));
+    const back = await call('POST', `/api/staff/products/${c.json.id}/active`, { active: true }, auth);
+    assert.equal(back.json.status, 'shown', 'обратно в продажу');
+    assert.equal(products.find((p) => p.id === c.json.id).shopRemovedAt, null);
     const none = await call('POST', '/api/staff/products/nope/active', { active: false }, auth);
     assert.equal(none.status, 404);
   });
