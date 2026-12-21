@@ -477,10 +477,10 @@
           <b style="font-size:16px">Путь покупателя</b>
           ${steps.map(([l, n, pr, conv], i) => `
             <div class="ozfun">
-              <div class="ozfun__row"><span>${esc(l)}</span>${conv != null ? `<small>конверсия ${conv}%</small>` : '<small></small>'}<b>${fmt(n)}</b><small>${delta(n, pr)}</small></div>
+              <div class="ozfun__row"><span>${esc(l)}</span>${conv == null ? '<small></small>' : conv > 100 ? '<small title="В корзину кладут прямо из списка товаров, не открывая карточку">из списка, без карточки</small>' : `<small>конверсия ${conv}%</small>`}<b>${fmt(n)}</b><small>${delta(n, pr)}</small></div>
               <div class="ozfun__bar"><i style="width:${Math.max(2, (n / top) * 100)}%;background:${['#B3CCFF', '#7FA8FF', '#4C84FF', '#005BFF', '#10893E'][i]}"></i></div>
             </div>`).join('')}
-          <p class="panel__hint" style="margin:8px 0 0">Поиск, карточка и корзина — действия в приложении; заказы без отменённых и тестовых.</p>
+          <p class="panel__hint" style="margin:8px 0 0">Поиск, карточка и корзина — действия в приложении (в корзину можно положить и из списка, не открывая карточку, поэтому корзин бывает больше, чем открытий). Заказы — без отменённых и тестовых.</p>
         </div>
         <div class="panel">
           <b style="font-size:16px">Ищут в приложении, но не находят</b>
