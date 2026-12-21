@@ -19,6 +19,7 @@ import { reviewsRouter } from './routes/reviews.routes';
 import { marginCalculatorRouter } from './routes/marginCalculator.routes';
 import { settingsRouter } from './routes/settings.routes';
 import { ozonTransferRouter } from './routes/ozonTransfer.routes';
+import { staffRouter, staffAdminRouter } from './routes/staff.routes';
 import { nichesRouter } from './routes/niches.routes';
 import { searchAnalyticsRouter } from './routes/searchAnalytics.routes';
 import { adsRouter } from './routes/ads.routes';
@@ -178,6 +179,8 @@ app.use('/api/reviews', reviewsRouter);
 app.use('/api/margin-calculator', marginCalculatorRouter);
 app.use('/api/settings', settingsRouter);
 app.use('/api/ozon-transfer', ozonTransferRouter);
+app.use('/api/staff', staffRouter); // телефонная админка сотрудников — вход по токену сотрудника
+app.use('/api/staff-admin', staffAdminRouter); // владелец: сотрудники, коды, товары на проверке
 app.use('/api/niches', nichesRouter);
 app.use('/api/search-analytics', searchAnalyticsRouter);
 app.use('/api/ads', adsRouter);

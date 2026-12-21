@@ -135,6 +135,9 @@ export function isPublicApiPath(path: string): boolean {
   if (path === '/api/whatsapp/webhook') return true; // вход через WhatsApp: GET — verify token, POST — подпись Meta
   if (path === '/api/ozon-bot/webhook') return true; // отдельный Озон-бот: защита — секрет Telegram в заголовке
   if (path === '/api/telegram-agent/webhook' || path === '/api/telegram-agent/scene' || path === '/api/telegram-agent/support-idle') return true; // защита — секрет Telegram в заголовке
+  // Телефонная админка сотрудников (/seller/): свой вход — токен сотрудника (requireStaff в
+  // staff.routes.ts); без токена открыты только /api/staff/auth/request-code и /verify.
+  if (path === '/api/staff' || path.startsWith('/api/staff/')) return true;
   if (path.startsWith('/api/shop/')) {
     const isAdminTree = path === '/api/shop/admin' || path.startsWith('/api/shop/admin/');
     return !isAdminTree;

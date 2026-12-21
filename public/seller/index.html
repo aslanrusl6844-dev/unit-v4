@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FFFFFF">
+<meta name="robots" content="noindex">
+<title>My Market Seller — товары</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:#F2F3F5;color:#070707;font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif}
+  button,input,textarea,select{font:inherit;color:inherit}
+  .app{max-width:520px;margin:0 auto;min-height:100vh;background:#F2F3F5;position:relative}
+  .screen{display:none;min-height:100vh;flex-direction:column}
+  .screen.on{display:flex}
+  .top{position:sticky;top:0;z-index:5;background:#fff;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;align-items:center;gap:10px;border-bottom:1px solid #E8EBEF}
+  .top h1{font-size:20px;margin:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .back{width:40px;height:40px;border:0;background:transparent;font-size:26px;line-height:1;cursor:pointer;margin-left:-8px}
+  .logo{width:36px;height:36px;border-radius:10px;background:#5BA332;color:#fff;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none}
+  .pill{font-size:12px;font-weight:600;border-radius:6px;padding:3px 8px;background:#E3F6EA;color:#10893E;white-space:nowrap}
+  .ava{width:38px;height:38px;border-radius:19px;background:#10893E;color:#fff;font-weight:700;border:0;cursor:pointer;flex:none}
+  .pad{padding:16px}
+  .card{background:#fff;border-radius:16px;padding:14px}
+  label.f{display:block;font-size:13px;color:#5B6878;margin:14px 0 6px}
+  .inp{width:100%;height:50px;border:1px solid #D6DBE1;border-radius:12px;padding:0 14px;background:#fff;font-size:16px;outline:none}
+  .inp:focus{border-color:#005BFF}
+  textarea.inp{height:auto;min-height:96px;padding:12px 14px;resize:vertical}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .btn{height:52px;border-radius:14px;border:0;background:#005BFF;color:#fff;font-weight:700;font-size:16px;cursor:pointer;width:100%}
+  .btn.ghost{background:#fff;color:#070707;border:1px solid #D6DBE1}
+  .btn:disabled{opacity:.45}
+  .link{border:0;background:transparent;color:#005BFF;font-size:15px;cursor:pointer;padding:10px 0}
+  .msg{border-radius:12px;padding:12px 14px;font-size:14px;margin-top:12px}
+  .msg.err{background:#FDECEE;color:#C21A3E}
+  .msg.info{background:#EEF3FF;color:#1F2A44}
+  .codebox{display:flex;gap:10px;position:relative}
+  .codebox span{flex:1;height:64px;border:1.5px solid #D6DBE1;border-radius:14px;background:#fff;display:flex;align-items:center;justify-content:center;font-size:28px;font-weight:700}
+  .codebox span.on{border-color:#005BFF}
+  .codebox input{position:absolute;inset:0;opacity:0;font-size:16px}
+  .search{display:flex;align-items:center;gap:8px;background:#F2F3F5;border-radius:12px;padding:0 12px;height:44px}
+  .search input{border:0;background:transparent;outline:none;flex:1;font-size:16px;min-width:0}
+  .chips{display:flex;gap:8px;overflow-x:auto;padding:10px 16px;background:#fff;scrollbar-width:none}
+  .chip{height:38px;padding:0 14px;border-radius:19px;border:0;background:#F2F3F5;white-space:nowrap;cursor:pointer;font-size:15px}
+  .chip.on{background:#1F2329;color:#fff}
+  .chip b{font-weight:600;opacity:.6;margin-left:4px}
+  .list{padding:10px 12px 110px;display:flex;flex-direction:column;gap:10px}
+  .item{background:#fff;border-radius:16px;padding:12px;display:flex;gap:12px;align-items:center;border:0;text-align:left;width:100%;cursor:pointer}
+  .thumb{width:60px;height:60px;border-radius:10px;background:#EEF0F2 center/cover no-repeat;flex:none}
+  .item .nm{font-size:15px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .item .sub{font-size:13px;color:#5B6878;margin-top:2px}
+  .item .meta{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:14px}
+  .st{margin-left:auto;font-size:12px;font-weight:600;border-radius:6px;padding:2px 8px}
+  .st.shown{background:#E3F6EA;color:#10893E}.st.review{background:#FFF4E0;color:#A35A00}.st.draft{background:#F2F4F7;color:#5B6878}
+  .fab{position:fixed;right:max(16px,calc(50% - 244px));bottom:calc(env(safe-area-inset-bottom) + 20px);height:56px;padding:0 22px;border-radius:28px;border:0;background:#005BFF;color:#fff;font-weight:700;font-size:17px;box-shadow:0 8px 24px rgba(0,91,255,.35);cursor:pointer}
+  .empty{text-align:center;color:#5B6878;padding:40px 16px}
+  .media{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+  .tile{aspect-ratio:1;border-radius:12px;background:#EEF0F2 center/cover no-repeat;position:relative;overflow:hidden;border:0;padding:0;cursor:pointer}
+  .tile video{width:100%;height:100%;object-fit:cover;pointer-events:none}
+  .tile.add{background:#fff;border:1.5px dashed #9AA5B1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;color:#005BFF}
+  .tile .badge{position:absolute;left:4px;top:4px;background:#005BFF;color:#fff;font-size:10px;font-weight:700;border-radius:5px;padding:1px 5px}
+  .tile .vb{position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;border-radius:5px;padding:1px 5px}
+  .tile .prog{position:absolute;inset:0;background:rgba(255,255,255,.7);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700}
+  .tile .bad{position:absolute;inset:0;background:rgba(253,236,238,.9);color:#C21A3E;display:flex;align-items:center;justify-content:center;font-size:11px;text-align:center;padding:4px}
+  .pick{width:100%;min-height:50px;border:1px solid #D6DBE1;border-radius:12px;background:#fff;padding:10px 14px;text-align:left;display:flex;align-items:center;gap:8px;cursor:pointer;font-size:15px}
+  .pick .ph{color:#9AA5B1}
+  .chk{display:flex;gap:10px;align-items:flex-start;margin-top:16px;font-size:15px}
+  .chk input{width:22px;height:22px;margin:0;flex:none}
+  .hint{font-size:13px;color:#5B6878;margin-top:4px}
+  .bottom{position:sticky;bottom:0;background:#fff;border-top:1px solid #E8EBEF;padding:12px 16px calc(env(safe-area-inset-bottom) + 12px);display:grid;grid-template-columns:1fr 2fr;gap:10px;z-index:4}
+  .crumbs{display:flex;gap:6px;flex-wrap:wrap;padding:10px 16px;background:#fff}
+  .crumbs button{height:34px;padding:0 12px;border-radius:17px;border:0;background:#F2F3F5;cursor:pointer;font-size:14px}
+  .crumbs button.cur{background:#E8F0FF;color:#005BFF}
+  .opts{background:#fff;flex:1;padding:0 16px 120px}
+  .opt{width:100%;min-height:56px;border:0;border-bottom:1px solid #EEF0F2;background:transparent;display:flex;align-items:center;gap:10px;text-align:left;font-size:16px;cursor:pointer;padding:8px 0}
+  .opt small{display:block;color:#5B6878;font-size:12px}
+  .opt .rad{margin-left:auto;width:22px;height:22px;border-radius:11px;border:2px solid #C8CED6;flex:none}
+  .opt .rad.on{border:7px solid #005BFF}
+  .opt .chev{margin-left:auto;color:#9AA5B1;font-size:20px}
+  .sheet{position:fixed;inset:0;background:rgba(7,7,7,.45);display:none;align-items:flex-end;justify-content:center;z-index:20}
+  .sheet.on{display:flex}
+  .sheet > div{background:#fff;width:100%;max-width:520px;border-radius:20px 20px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom) + 16px);display:flex;flex-direction:column;gap:8px}
+  .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#1F2329;color:#fff;border-radius:12px;padding:12px 16px;font-size:14px;z-index:30;max-width:90%;display:none}
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Вход -->
+  <section class="screen" id="sLogin">
+    <div class="pad" style="padding-top:calc(env(safe-area-inset-top) + 48px)">
+      <div style="display:flex;align-items:center;gap:10px"><span class="logo">M</span><div><b style="font-size:20px">My Market Seller</b><div class="hint" style="margin:0">admin.mymarket.kz</div></div></div>
+      <h2 style="font-size:28px;margin:40px 0 8px">Вход для сотрудников</h2>
+      <p class="hint" style="font-size:15px">Введите номер, который добавил владелец. Код придёт в WhatsApp.</p>
+      <label class="f" for="phone">Номер телефона</label>
+      <input class="inp" id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 7__ ___ __ __">
+      <div id="codeWrap" hidden>
+        <label class="f" for="code">Код из WhatsApp</label>
+        <div class="codebox" id="codeBox"><span></span><span></span><span></span><span></span><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" aria-label="Код из WhatsApp"></div>
+      </div>
+      <div id="loginMsg"></div>
+      <div style="margin-top:20px"><button class="btn" id="loginBtn">Получить код</button></div>
+      <div style="text-align:center"><button class="link" id="resendBtn" hidden>Отправить код ещё раз</button></div>
+      <div class="msg info" style="margin-top:40px"><b>Только My Market.</b> Здесь можно добавлять товары, фото и видео, цены и остатки. Ozon, Kaspi, Wildberries и финансы здесь не открываются.</div>
+    </div>
+  </section>
+
+  <!-- Список -->
+  <section class="screen" id="sList">
+    <div class="top"><span class="logo">M</span><h1>Товары</h1><span class="pill">только My Market</span><button class="ava" id="avaBtn" aria-label="Выйти">?</button></div>
+    <div style="background:#fff;padding:0 16px 4px"><label class="search"><span aria-hidden="true">🔍</span><input id="q" type="search" placeholder="Название или артикул" aria-label="Поиск"></label></div>
+    <div class="chips" id="chips"></div>
+    <div class="list" id="list"></div>
+    <button class="fab" id="addBtn">+ Товар</button>
+  </section>
+
+  <!-- Карточка -->
+  <section class="screen" id="sEdit">
+    <div class="top"><button class="back" id="editBack" aria-label="Назад">‹</button><h1 id="editTitle">Новый товар в My Market</h1></div>
+    <div class="pad" style="flex:1">
+      <div class="card">
+        <div style="display:flex;align-items:center"><b style="font-size:15px">Фото и видео</b><span class="hint" style="margin:0 0 0 auto" id="mediaCount">0 из 15</span></div>
+        <div class="hint">Первое фото — главное. Нажмите на фото, чтобы сделать главным или убрать.</div>
+        <div class="media" id="media" style="margin-top:10px"></div>
+        <input type="file" id="pickGallery" accept="image/*,video/*" multiple hidden>
+        <input type="file" id="pickCamera" accept="image/*" capture="environment" hidden>
+      </div>
+      <div class="card" style="margin-top:12px">
+        <label class="f" for="fName" style="margin-top:0">Название</label>
+        <input class="inp" id="fName" maxlength="200" placeholder="Например: Мист Victoria's Secret, 250 мл">
+        <label class="f">Категория</label>
+        <button class="pick" id="fCat"><span style="flex:1"><span class="ph">Выберите категорию</span></span><span style="color:#9AA5B1">›</span></button>
+        <label class="f" for="fBrand">Бренд</label>
+        <input class="inp" id="fBrand" maxlength="80" placeholder="Необязательно">
+        <div class="row2">
+          <div><label class="f" for="fPrice">Цена, ₸</label><input class="inp" id="fPrice" inputmode="numeric" placeholder="0"></div>
+          <div><label class="f" for="fStock">Остаток, шт</label><input class="inp" id="fStock" inputmode="numeric" placeholder="0"></div>
+        </div>
+        <label class="f" for="fOld">Старая цена, ₸ (для скидки)</label>
+        <input class="inp" id="fOld" inputmode="numeric" placeholder="Необязательно">
+        <label class="f" for="fDesc">Описание</label>
+        <textarea class="inp" id="fDesc" maxlength="5000" placeholder="Аромат, состав, объём, как пользоваться"></textarea>
+        <label class="chk"><input type="checkbox" id="fShow"><span>Показать в приложении<div class="hint" id="showHint"></div></span></label>
+      </div>
+      <div id="editMsg"></div>
+    </div>
+    <div class="bottom"><button class="btn ghost" id="draftBtn">Черновик</button><button class="btn" id="saveBtn">Сохранить</button></div>
+  </section>
+
+  <!-- Категория -->
+  <section class="screen" id="sCat">
+    <div class="top"><button class="back" id="catBack" aria-label="Назад">‹</button><h1>Категория</h1></div>
+    <div style="background:#fff;padding:0 16px 4px"><label class="search"><span aria-hidden="true">🔍</span><input id="catQ" type="search" placeholder="Например: мист, крем, тоник" aria-label="Поиск категории"></label></div>
+    <div class="crumbs" id="crumbs"></div>
+    <div class="opts" id="opts"></div>
+    <div class="bottom" style="grid-template-columns:1fr"><div class="hint" id="catSel" style="margin:0 0 6px"></div><button class="btn" id="catDone">Готово</button></div>
+  </section>
+</div>
+
+<div class="sheet" id="sheet"><div id="sheetBody"></div></div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = (n) => Number(n || 0).toLocaleString('ru-RU');
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* приватный режим */ } },
+  };
+  const MAX_IMAGES = 15, MAX_VIDEOS = 3;
+  const S = { token: store.get('mmStaffToken'), me: null, tab: 'all', q: '', list: [], counts: {}, catalog: null, edit: null, cat: null, timer: null };
+
+  function show(id) { document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('on', s.id === id)); window.scrollTo(0, 0); }
+  function toast(t) { const el = $('toast'); el.textContent = t; el.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => { el.style.display = 'none'; }, 2600); }
+  function msg(el, text, kind = 'err') { $(el).innerHTML = text ? `<div class="msg ${kind}">${esc(text)}</div>` : ''; }
+
+  async function api(path, opts = {}) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (S.token) headers.Authorization = `Bearer ${S.token}`;
+    const res = await fetch(`/api/staff${path}`, { ...opts, headers: { ...headers, ...(opts.headers || {}) } });
+    let body = null; try { body = await res.json(); } catch { /* пусто */ }
+    if (res.status === 401 && S.token && !path.startsWith('/auth/')) { logout(true); throw new Error('Войдите снова'); }
+    if (!res.ok) throw new Error(body?.error || `Ошибка ${res.status}`);
+    return body;
+  }
+
+  // ------------------------------------------------------------ вход
+  let loginStep = 'phone';
+  let resendAt = 0;
+  function renderCode() {
+    const v = $('code').value.replace(/\D/g, '').slice(0, 4);
+    $('code').value = v;
+    [...$('codeBox').querySelectorAll('span')].forEach((s, i) => { s.textContent = v[i] || ''; s.classList.toggle('on', i === v.length); });
+    if (v.length === 4) doLogin();
+  }
+  $('code').addEventListener('input', renderCode);
+  $('phone').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(); });
+  $('loginBtn').addEventListener('click', doLogin);
+  $('resendBtn').addEventListener('click', () => { if (Date.now() >= resendAt) { loginStep = 'phone'; doLogin(); } });
+  function tickResend() {
+    const left = Math.ceil((resendAt - Date.now()) / 1000);
+    $('resendBtn').textContent = left > 0 ? `Отправить код ещё раз через ${left} с` : 'Отправить код ещё раз';
+    if (left > 0) setTimeout(tickResend, 1000);
+  }
+  let busy = false;
+  async function doLogin() {
+    if (busy) return;
+    busy = true; $('loginBtn').disabled = true; msg('loginMsg', '');
+    try {
+      if (loginStep === 'phone') {
+        const r = await api('/auth/request-code', { method: 'POST', body: JSON.stringify({ phone: $('phone').value }) });
+        loginStep = 'code';
+        $('codeWrap').hidden = false; $('resendBtn').hidden = false; $('loginBtn').textContent = 'Войти';
+        resendAt = Date.now() + 30_000; tickResend();
+        $('code').value = ''; renderCode(); setTimeout(() => $('code').focus(), 50);
+        msg('loginMsg', r.via === 'admin'
+          ? 'WhatsApp сейчас не доставил код. Попросите владельца открыть админку → «Сотрудники» — там виден ваш код.'
+          : 'Если номер добавлен владельцем, код придёт в WhatsApp в течение минуты.', 'info');
+      } else {
+        const code = $('code').value;
+        if (code.length !== 4) { msg('loginMsg', 'Введите 4 цифры кода'); return; }
+        const r = await api('/auth/verify', { method: 'POST', body: JSON.stringify({ phone: $('phone').value, code }) });
+        S.token = r.token; store.set('mmStaffToken', r.token); S.me = r.staff;
+        startApp();
+      }
+    } catch (e) {
+      msg('loginMsg', e.message);
+      if (loginStep === 'code') { $('code').value = ''; renderCode(); }
+    } finally { busy = false; $('loginBtn').disabled = false; }
+  }
+  function logout(expired) {
+    if (S.token && !expired) api('/auth/logout', { method: 'POST' }).catch(() => {});
+    S.token = null; S.me = null; store.set('mmStaffToken', null);
+    loginStep = 'phone'; $('codeWrap').hidden = true; $('resendBtn').hidden = true; $('loginBtn').textContent = 'Получить код';
+    if (expired) msg('loginMsg', 'Вход устарел или выключен владельцем. Войдите снова.', 'info');
+    show('sLogin');
+  }
+  $('avaBtn').addEventListener('click', () => sheet([`<b style="font-size:17px">${esc(S.me?.name || '')}</b><div class="hint">Роль: товары My Market${S.me?.canPublish ? ' · показывает в приложении сама' : ' · показ после проверки владельца'}</div>`,
+    ['Выйти', () => logout(false), 'ghost'], ['Закрыть', null, 'ghost']]));
+
+  // ------------------------------------------------------------ список
+  const TABS = [['all', 'Все'], ['shown', 'Показаны'], ['review', 'На проверке'], ['draft', 'Черновики']];
+  const ST = { shown: 'Показан', review: 'Проверка', draft: 'Черновик' };
+  function renderChips() {
+    $('chips').innerHTML = TABS.map(([k, n]) => `<button class="chip ${S.tab === k ? 'on' : ''}" data-tab="${k}">${n}<b>${S.counts[k] ?? ''}</b></button>`).join('');
+  }
+  $('chips').addEventListener('click', (e) => { const b = e.target.closest('[data-tab]'); if (b) { S.tab = b.dataset.tab; loadList(); } });
+  $('q').addEventListener('input', () => { clearTimeout(S.timer); S.timer = setTimeout(() => { S.q = $('q').value.trim(); loadList(); }, 300); });
+  async function loadList() {
+    renderChips();
+    try {
+      const r = await api(`/products?status=${S.tab}&q=${encodeURIComponent(S.q)}`);
+      S.list = r.products; S.counts = r.counts; renderChips();
+      $('list').innerHTML = S.list.length ? S.list.map((p) => `
+        <button class="item" data-id="${esc(p.id)}">
+          <span class="thumb" style="${p.cover ? `background-image:url('${esc(p.cover)}')` : ''}"></span>
+          <span style="flex:1;min-width:0">
+            <span class="nm">${esc(p.name)}</span>
+            <span class="sub" style="display:block">${esc([p.category, p.type].filter(Boolean).join(' › ') || 'без категории')}</span>
+            <span class="meta"><b>${p.price != null ? fmt(p.price) + ' ₸' : '— ₸'}</b><span style="color:#5B6878">${fmt(p.stock)} шт</span>${p.images.length ? '' : '<span style="color:#C21A3E;font-size:13px">нет фото</span>'}<span class="st ${p.status}">${ST[p.status]}</span></span>
+          </span>
+        </button>`).join('') : `<div class="empty">${S.q ? 'Ничего не нашлось' : 'Здесь пока пусто. Нажмите «+ Товар».'}</div>`;
+    } catch (e) { $('list').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  }
+  $('list').addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) openEdit(S.list.find((p) => p.id === b.dataset.id)); });
+  $('addBtn').addEventListener('click', () => openEdit(null));
+
+  // ------------------------------------------------------------ карточка
+  function openEdit(p) {
+    S.edit = {
+      id: p?.id || null,
+      media: [...(p?.images || []).map((url) => ({ kind: 'image', url })), ...(p?.videos || []).map((url) => ({ kind: 'video', url }))],
+      category: p?.category || null, subcategory: p?.subcategory || null, type: p?.type || null,
+      dirty: false,
+    };
+    $('editTitle').textContent = p ? 'Товар My Market' : 'Новый товар в My Market';
+    $('fName').value = p?.name || '';
+    $('fBrand').value = p?.brand || '';
+    $('fPrice').value = p?.price != null ? String(p.price) : '';
+    $('fOld').value = p?.oldPrice != null ? String(p.oldPrice) : '';
+    $('fStock').value = p ? String(p.stock ?? 0) : '';
+    $('fDesc').value = p?.description || '';
+    $('fShow').checked = p ? p.status !== 'draft' : true;
+    $('showHint').textContent = S.me?.canPublish ? 'Товар сразу появится в приложении.' : 'Владелец проверит и покажет товар в приложении.';
+    msg('editMsg', '');
+    renderMedia(); renderCatPick();
+    show('sEdit');
+  }
+  ['fName', 'fBrand', 'fPrice', 'fOld', 'fStock', 'fDesc'].forEach((id) => $(id).addEventListener('input', () => { if (S.edit) S.edit.dirty = true; }));
+  $('editBack').addEventListener('click', () => {
+    if (S.edit?.dirty && !confirm('Выйти без сохранения?')) return;
+    show('sList'); loadList();
+  });
+
+  function renderMedia() {
+    const m = S.edit.media;
+    const imgs = m.filter((x) => x.kind === 'image').length;
+    const vids = m.filter((x) => x.kind === 'video').length;
+    $('mediaCount').textContent = `${imgs} из ${MAX_IMAGES} фото · ${vids} из ${MAX_VIDEOS} видео`;
+    const firstImg = m.findIndex((x) => x.kind === 'image');
+    $('media').innerHTML = `
+      <button class="tile add" data-act="gallery"><span style="font-size:22px">🖼</span>Галерея</button>
+      <button class="tile add" data-act="camera"><span style="font-size:22px">📷</span>Камера</button>` +
+      m.map((x, i) => {
+        const src = x.preview || x.url || '';
+        const inner = x.kind === 'video'
+          ? `<video src="${esc(src)}" muted playsinline preload="metadata"></video><span class="vb">▶ видео</span>`
+          : '';
+        const style = x.kind === 'image' && src ? `style="background-image:url('${esc(src)}')"` : '';
+        return `<button class="tile" data-i="${i}" ${style}>${inner}${i === firstImg ? '<span class="badge">Главное</span>' : ''}${x.progress != null ? `<span class="prog">${x.progress}%</span>` : ''}${x.error ? `<span class="bad">${esc(x.error)}</span>` : ''}</button>`;
+      }).join('');
+  }
+  $('media').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.act === 'gallery') return $('pickGallery').click();
+    if (b.dataset.act === 'camera') return $('pickCamera').click();
+    const i = Number(b.dataset.i); const x = S.edit.media[i]; if (!x) return;
+    const acts = [];
+    if (x.kind === 'image' && !x.error) acts.push(['Сделать главным', () => { S.edit.media.splice(i, 1); S.edit.media.unshift(x); S.edit.dirty = true; renderMedia(); }]);
+    acts.push(['Убрать', () => { S.edit.media.splice(i, 1); S.edit.dirty = true; renderMedia(); }, 'ghost']);
+    acts.push(['Отмена', null, 'ghost']);
+    sheet(acts);
+  });
+  $('pickGallery').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
+  $('pickCamera').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
+
+  function addFiles(files) {
+    for (const f of files) {
+      const isVideo = f.type.startsWith('video/');
+      const count = S.edit.media.filter((x) => x.kind === (isVideo ? 'video' : 'image')).length;
+      if (isVideo && count >= MAX_VIDEOS) { toast(`Видео — не больше ${MAX_VIDEOS}`); continue; }
+      if (!isVideo && count >= MAX_IMAGES) { toast(`Фото — не больше ${MAX_IMAGES}`); continue; }
+      const item = { kind: isVideo ? 'video' : 'image', url: null, preview: URL.createObjectURL(f), progress: 0 };
+      S.edit.media.push(item); S.edit.dirty = true;
+      (isVideo ? uploadVideo(f, item) : uploadImage(f, item)).finally(renderMedia);
+    }
+    renderMedia();
+  }
+
+  /** Фото с телефона уменьшаем до 1600 px и сжимаем в JPEG — так грузится быстро и влезает в лимит. */
+  async function shrink(file) {
+    try {
+      const bmp = await createImageBitmap(file);
+      const k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      return await new Promise((res) => c.toBlob((b) => res(b), 'image/jpeg', 0.85));
+    } catch { return null; }
+  }
+  const toBase64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
+
+  async function uploadImage(file, item) {
+    try {
+      let blob = await shrink(file);
+      let type = 'image/jpeg';
+      if (!blob) { blob = file; type = file.type; }
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(type)) throw new Error('Формат не подходит');
+      item.progress = 50; renderMedia();
+      const r = await api('/media/image', { method: 'POST', body: JSON.stringify({ filename: (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg', contentType: type, dataBase64: await toBase64(blob) }) });
+      item.url = r.url; item.progress = null;
+    } catch (e) { item.error = e.message || 'Не загрузилось'; item.progress = null; }
+  }
+
+  async function uploadVideo(file, item) {
+    try {
+      const type = file.type || 'video/mp4';
+      const r = await api('/media/video-url', { method: 'POST', body: JSON.stringify({ filename: file.name || 'video.mp4', contentType: type, size: file.size }) });
+      await new Promise((res, rej) => {
+        const x = new XMLHttpRequest();
+        x.open('PUT', r.uploadUrl);
+        Object.entries(r.headers || {}).forEach(([k, v]) => x.setRequestHeader(k, v));
+        x.upload.onprogress = (e) => { if (e.lengthComputable) { item.progress = Math.round((e.loaded / e.total) * 100); renderMedia(); } };
+        x.onload = () => (x.status >= 200 && x.status < 300 ? res() : rej(new Error('Видео не загрузилось')));
+        x.onerror = () => rej(new Error('Нет связи — попробуйте ещё раз'));
+        x.send(file);
+      });
+      item.url = r.url; item.progress = null;
+    } catch (e) { item.error = e.message || 'Не загрузилось'; item.progress = null; }
+  }
+
+  function num(id) { const v = $(id).value.replace(/[^\d]/g, ''); return v === '' ? null : Number(v); }
+  async function save(showIt) {
+    const m = S.edit.media;
+    if (m.some((x) => x.progress != null)) { msg('editMsg', 'Подождите, фото и видео ещё загружаются'); return; }
+    const body = {
+      name: $('fName').value.trim(),
+      category: S.edit.category, subcategory: S.edit.subcategory, type: S.edit.type,
+      brand: $('fBrand').value.trim() || null,
+      price: num('fPrice'), oldPrice: num('fOld'), stock: num('fStock') ?? 0,
+      description: $('fDesc').value.trim() || null,
+      images: m.filter((x) => x.kind === 'image' && x.url).map((x) => x.url),
+      videos: m.filter((x) => x.kind === 'video' && x.url).map((x) => x.url),
+      show: showIt,
+    };
+    if (body.name.length < 2) { msg('editMsg', 'Введите название'); $('fName').focus(); return; }
+    $('saveBtn').disabled = $('draftBtn').disabled = true; msg('editMsg', '');
+    try {
+      const r = await api(S.edit.id ? `/products/${S.edit.id}` : '/products', { method: S.edit.id ? 'PUT' : 'POST', body: JSON.stringify(body) });
+      S.edit.dirty = false;
+      toast(r.status === 'shown' ? 'Сохранено — товар в приложении' : r.status === 'review' ? 'Сохранено — ждёт проверки владельца' : 'Сохранено в черновики');
+      show('sList'); loadList();
+    } catch (e) { msg('editMsg', e.message); }
+    finally { $('saveBtn').disabled = $('draftBtn').disabled = false; }
+  }
+  $('saveBtn').addEventListener('click', () => save($('fShow').checked));
+  $('draftBtn').addEventListener('click', () => save(false));
+
+  // ------------------------------------------------------------ категория
+  function catPath() { return [S.edit.category, S.edit.subcategory, S.edit.type].filter(Boolean); }
+  function renderCatPick() {
+    const p = catPath();
+    const label = p.length ? esc(p.slice(0, -1).map((x) => x + ' › ').join('')) + `<b>${esc(p[p.length - 1])}</b>` : '<span class="ph">Выберите категорию</span>';
+    $('fCat').innerHTML = `<span style="flex:1;min-width:0">${label}</span><span style="color:#9AA5B1">›</span>`;
+  }
+  $('fCat').addEventListener('click', async () => {
+    if (!S.catalog) { try { S.catalog = await api('/catalog'); } catch (e) { toast(e.message); return; } }
+    S.cat = { category: S.edit.category, shelf: S.edit.subcategory, type: S.edit.type, level: S.edit.type ? 'type' : 'category' };
+    if (S.cat.category && !S.cat.type) S.cat.level = shelvesOf(S.cat.category).length ? 'shelf' : 'type';
+    $('catQ').value = '';
+    renderCat(); show('sCat');
+  });
+  const sec = (c) => S.catalog.canon[c] || { shelves: [], types: [] };
+  const shelvesOf = (c) => sec(c).shelves || [];
+  const typesOf = (c, shelf) => { const s = sec(c); if (shelf) return (s.shelves.find((x) => x.title === shelf) || {}).types || []; return s.types || []; };
+  function renderCat() {
+    const c = S.cat; const q = $('catQ').value.trim().toLowerCase();
+    let crumbs = `<button data-lv="category" class="${c.level === 'category' ? 'cur' : ''}">Все</button>`;
+    if (c.category) crumbs += `<button data-lv="${shelvesOf(c.category).length ? 'shelf' : 'type'}" class="${c.level !== 'category' && !c.shelf ? 'cur' : ''}">${esc(c.category)}</button>`;
+    if (c.shelf) crumbs += `<button data-lv="type" class="cur">${esc(c.shelf)}</button>`;
+    $('crumbs').innerHTML = crumbs;
+    let rows = '';
+    if (q.length >= 2) {
+      const hits = [];
+      for (const cat of S.catalog.categories) {
+        const s = sec(cat);
+        for (const sh of s.shelves || []) for (const t of sh.types) if ((t + ' ' + sh.title).toLowerCase().includes(q)) hits.push([cat, sh.title, t]);
+        for (const t of s.types || []) if (t.toLowerCase().includes(q)) hits.push([cat, null, t]);
+      }
+      rows = hits.slice(0, 60).map(([cat, sh, t], i) => `<button class="opt" data-hit="${i}">${esc(t)}<small>${esc([cat, sh].filter(Boolean).join(' › '))}</small><span class="rad ${c.type === t && c.category === cat ? 'on' : ''}"></span></button>`).join('') || '<div class="empty">Ничего не нашлось</div>';
+      S.cat.hits = hits;
+    } else if (c.level === 'category') {
+      rows = S.catalog.categories.map((cat) => `<button class="opt" data-cat="${esc(cat)}">${esc(cat)}<span class="chev">›</span></button>`).join('');
+    } else if (c.level === 'shelf') {
+      rows = shelvesOf(c.category).map((sh) => `<button class="opt" data-shelf="${esc(sh.title)}">${esc(sh.title)}<span class="chev">›</span></button>`).join('');
+    } else {
+      rows = typesOf(c.category, c.shelf).map((t) => `<button class="opt" data-type="${esc(t)}">${esc(t)}<span class="rad ${c.type === t ? 'on' : ''}"></span></button>`).join('');
+    }
+    $('opts').innerHTML = rows;
+    $('catSel').innerHTML = c.type ? `Выбрано: <b>${esc([c.category, c.shelf, c.type].filter(Boolean).join(' › '))}</b>` : 'Выберите раздел, затем подкатегорию';
+    $('catDone').disabled = !c.type;
+  }
+  $('catQ').addEventListener('input', renderCat);
+  $('crumbs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-lv]'); if (!b) return;
+    const lv = b.dataset.lv;
+    if (lv === 'category') Object.assign(S.cat, { level: 'category', category: null, shelf: null, type: null });
+    else if (lv === 'shelf') Object.assign(S.cat, { level: 'shelf', shelf: null, type: null });
+    else S.cat.level = 'type';
+    renderCat();
+  });
+  $('opts').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const c = S.cat;
+    if (b.dataset.hit != null) { const [cat, sh, t] = c.hits[Number(b.dataset.hit)]; Object.assign(c, { category: cat, shelf: sh, type: t, level: 'type' }); $('catQ').value = ''; }
+    else if (b.dataset.cat) { Object.assign(c, { category: b.dataset.cat, shelf: null, type: null, level: shelvesOf(b.dataset.cat).length ? 'shelf' : 'type' }); }
+    else if (b.dataset.shelf) { Object.assign(c, { shelf: b.dataset.shelf, type: null, level: 'type' }); }
+    else if (b.dataset.type) { c.type = b.dataset.type; }
+    renderCat();
+  });
+  $('catBack').addEventListener('click', () => show('sEdit'));
+  $('catDone').addEventListener('click', () => {
+    Object.assign(S.edit, { category: S.cat.category, subcategory: S.cat.shelf || null, type: S.cat.type, dirty: true });
+    renderCatPick(); show('sEdit');
+  });
+
+  // ------------------------------------------------------------ шторка снизу
+  function sheet(items) {
+    const body = $('sheetBody');
+    body.innerHTML = '';
+    items.forEach((it) => {
+      if (typeof it === 'string') { const d = document.createElement('div'); d.innerHTML = it; d.style.padding = '4px 2px 8px'; body.appendChild(d); return; }
+      const [label, fn, kind] = it;
+      const btn = document.createElement('button'); btn.className = 'btn' + (kind ? ' ' + kind : ''); btn.textContent = label;
+      btn.onclick = () => { $('sheet').classList.remove('on'); fn && fn(); };
+      body.appendChild(btn);
+    });
+    $('sheet').classList.add('on');
+  }
+  $('sheet').addEventListener('click', (e) => { if (e.target.id === 'sheet') $('sheet').classList.remove('on'); });
+
+  // ------------------------------------------------------------ старт
+  async function startApp() {
+    try {
+      if (!S.me) S.me = await api('/me');
+      $('avaBtn').textContent = (S.me.name || '?').trim().charAt(0).toUpperCase();
+      show('sList'); loadList();
+    } catch { if (S.token) logout(true); else show('sLogin'); }
+  }
+  if (S.token) startApp(); else show('sLogin');
+})();
+</script>
+</body>
+</html>

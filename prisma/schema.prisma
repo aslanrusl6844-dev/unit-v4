@@ -270,6 +270,10 @@ model Product {
   @@index([ozonOfferId])
   @@index([teezSku])
   sellerId    String?  // продавец маркетплейса (Creator.id, kind=seller); пусто — товар My Market
+  // Сотрудники (телефонная админка /seller/): кто добавил товар и «ждёт проверки владельца»
+  // (сотрудник без права публикации попросил показать товар в приложении).
+  addedByStaffId String?
+  staffReview    Boolean  @default(false)
 
   @@index([sellerId])
   // Автоперевод витрины: { kk: {name, description}, en: {...}, ... }; i18nHash — отпечаток русского текста,
@@ -1575,4 +1579,43 @@ model CatalogText {
   i18n      Json     // { kk: "…", en: "…", ... }
   manual    Boolean  @default(false)
   updatedAt DateTime @updatedAt
+}
+
+// =====================================================================
+// Сотрудники My Market: вход с телефона (/seller/) по номеру и коду из WhatsApp.
+// Видят только товары My Market — без Ozon, Kaspi, WB и финансов.
+// =====================================================================
+model StaffMember {
+  id          String    @id @default(cuid())
+  name        String
+  phone       String    @unique // 7XXXXXXXXXX
+  role        String    @default("products") // products — товары My Market
+  canPublish  Boolean   @default(false) // true — сам показывает товары в приложении; false — через проверку владельца
+  active      Boolean   @default(true)
+  lastLoginAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model StaffLoginCode {
+  id        String   @id @default(cuid())
+  phone     String
+  codeHash  String
+  // Код открытым текстом — ТОЛЬКО если WhatsApp не доставил: владелец видит его в админке → Сотрудники.
+  adminCode String?
+  attempts  Int      @default(0)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([phone, createdAt])
+}
+
+model StaffSession {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  staffId   String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([staffId])
 }
