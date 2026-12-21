@@ -152,13 +152,20 @@
         <label class="f" for="fOld">Старая цена, ₸ (для скидки)</label>
         <input class="inp" id="fOld" inputmode="numeric" placeholder="Необязательно">
         <label class="f" for="fDesc">Описание</label>
-        <textarea class="inp" id="fDesc" maxlength="5000" placeholder="Аромат, состав, объём, как пользоваться"></textarea>
+        <textarea class="inp" id="fDesc" maxlength="3000" style="min-height:80px" placeholder="Коротко о товаре: для чего, чем хорош"></textarea>
+        <label class="f" for="fAroma">Аромат</label>
+        <input class="inp" id="fAroma" maxlength="200" placeholder="Например: ваниль, сандал, цветочный">
+        <label class="f" for="fVolume">Объём / вес</label>
+        <input class="inp" id="fVolume" maxlength="60" placeholder="Например: 250 мл · 70 г · 1 л">
+        <label class="f" for="fComp">Состав</label>
+        <textarea class="inp" id="fComp" maxlength="3000" style="min-height:70px" placeholder="Например: вода, спирт, отдушка · или: хлопок 95%, эластан 5%"></textarea>
+        <label class="f" for="fHow">Как пользоваться</label>
+        <textarea class="inp" id="fHow" maxlength="1500" style="min-height:70px" placeholder="Например: распылить на кожу и волосы с расстояния 15–20 см"></textarea>
+        <div class="hint">Пустые поля в приложении не показываются.</div>
         <label class="chk"><input type="checkbox" id="fShow"><span>Показать в приложении<div class="hint" id="showHint"></div></span></label>
       </div>
       <div class="card" style="margin-top:12px">
         <b style="font-size:15px">Детали</b>
-        <label class="f" for="fComp">Состав</label>
-        <textarea class="inp" id="fComp" maxlength="3000" style="min-height:70px" placeholder="Например: хлопок 95%, эластан 5% · или: вода, спирт, отдушка"></textarea>
         <label class="f">Размеры (одежда, обувь)</label>
         <div class="szs" id="fSizes"></div>
         <div class="hint">Покупатель выберет размер перед «В корзину». Не нужно — ничего не отмечайте.</div>
@@ -318,7 +325,8 @@
     $('fPrice').value = p?.price != null ? String(p.price) : '';
     $('fOld').value = p?.oldPrice != null ? String(p.oldPrice) : '';
     $('fStock').value = p ? String(p.stock ?? 0) : '';
-    $('fDesc').value = p?.description || '';
+    const dp = splitDesc(p?.description || '');
+    $('fDesc').value = dp.main; $('fAroma').value = dp.aroma; $('fVolume').value = dp.volume; $('fHow').value = dp.howto;
     $('fComp').value = p?.composition || '';
     $('fVarLabel').value = p?.variantLabel || '';
     $('fShow').checked = p ? p.status !== 'draft' : true;
@@ -395,7 +403,7 @@
       toast('Вариант создан — добавьте фото, цену и остаток');
     } catch (err) { msg('editMsg', err.message); }
   });
-  ['fName', 'fBrand', 'fPrice', 'fOld', 'fStock', 'fDesc', 'fComp', 'fVarLabel'].forEach((id) => $(id).addEventListener('input', () => { if (S.edit) S.edit.dirty = true; }));
+  ['fName', 'fBrand', 'fPrice', 'fOld', 'fStock', 'fDesc', 'fAroma', 'fVolume', 'fHow', 'fComp', 'fVarLabel'].forEach((id) => $(id).addEventListener('input', () => { if (S.edit) S.edit.dirty = true; }));
   $('editBack').addEventListener('click', () => {
     if (S.edit?.dirty && !confirm('Выйти без сохранения?')) return;
     show('sList'); loadList();
@@ -572,6 +580,32 @@
   window.addEventListener('mousemove', (e) => { if (drag || pressTimer) pressMove(e.clientX, e.clientY, e); });
   window.addEventListener('mouseup', dragStop);
 
+  // Описание хранится одним текстом (так его показывает приложение), а на телефоне — отдельными полями:
+  // «Аромат: …», «Объём: …», «Как пользоваться: …» отдельными абзацами после общего описания.
+  const DESC_LABELS = [['aroma', 'Аромат'], ['volume', 'Объём'], ['howto', 'Как пользоваться']];
+  function splitDesc(text) {
+    const out = { main: '', aroma: '', volume: '', howto: '' };
+    const main = [];
+    let cur = null;
+    for (const line of String(text || '').split('\n')) {
+      const m = /^\s*(Аромат|Объ[её]м(?:\s*\/\s*вес)?|Как пользоваться)\s*:\s*(.*)$/i.exec(line);
+      if (m) {
+        const l = m[1].toLowerCase();
+        cur = l.startsWith('аромат') ? 'aroma' : l.startsWith('как') ? 'howto' : 'volume';
+        out[cur] = m[2].trim();
+      } else if (cur) {
+        if (line.trim()) out[cur] += (out[cur] ? '\n' : '') + line.trim(); else if (cur !== 'howto') cur = null;
+      } else main.push(line);
+    }
+    out.main = main.join('\n').trim();
+    return out;
+  }
+  function joinDesc(d) {
+    const parts = DESC_LABELS.map(([k, label]) => (String(d[k] || '').trim() ? `${label}: ${String(d[k]).trim()}` : '')).filter(Boolean);
+    const main = String(d.main || '').trim();
+    return [main, parts.join('\n')].filter(Boolean).join('\n\n');
+  }
+
   function num(id) { const v = $(id).value.replace(/[^\d]/g, ''); return v === '' ? null : Number(v); }
   async function save(showIt) {
     const m = S.edit.media;
@@ -582,7 +616,7 @@
       category: S.edit.category, subcategory: S.edit.subcategory, type: S.edit.type,
       brand: $('fBrand').value.trim() || null,
       price: num('fPrice'), oldPrice: num('fOld'), stock: num('fStock') ?? 0,
-      description: $('fDesc').value.trim() || null,
+      description: joinDesc({ main: $('fDesc').value, aroma: $('fAroma').value, volume: $('fVolume').value, howto: $('fHow').value }) || null,
       images: m.filter((x) => x.kind === 'image' && x.url).map((x) => x.url),
       videos: m.filter((x) => x.kind === 'video' && x.url).map((x) => x.url),
       composition: $('fComp').value.trim() || null,
