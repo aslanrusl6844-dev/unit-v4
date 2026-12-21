@@ -324,6 +324,29 @@ describe('Сотрудники: товары', () => {
     assert.equal(anon.status, 401);
   });
 
+  test('переключатель «В продаже»: выключить → черновик; включить без фото — ошибка; с правом публикации → в продаже, без права → на проверку', async () => {
+    const token = await login();
+    const auth = { authorization: `Bearer ${token}` };
+    const c = await call('POST', '/api/staff/products', { ...full, name: 'Крем SPF', show: false }, auth);
+    assert.equal(c.json.status, 'draft');
+    const noPhoto = await call('POST', '/api/staff/products', { name: 'Без фото', category: full.category, type: full.type, price: 100, show: false }, auth);
+    const bad = await call('POST', `/api/staff/products/${noPhoto.json.id}/active`, { active: true }, auth);
+    assert.equal(bad.status, 400);
+    assert.match(bad.json.error, /фото/);
+    const on = await call('POST', `/api/staff/products/${c.json.id}/active`, { active: true }, auth);
+    assert.equal(on.status, 200, JSON.stringify(on.json));
+    const me = members.find((m) => m.phone === '77771234567');
+    assert.equal(on.json.status, me.canPublish ? 'shown' : 'review');
+    me.canPublish = true;
+    const on2 = await call('POST', `/api/staff/products/${c.json.id}/active`, { active: true }, auth);
+    assert.equal(on2.json.status, 'shown');
+    const off = await call('POST', `/api/staff/products/${c.json.id}/active`, { active: false }, auth);
+    assert.equal(off.json.status, 'draft');
+    assert.equal(products.find((p) => p.id === c.json.id).shopActive, false);
+    const none = await call('POST', '/api/staff/products/nope/active', { active: false }, auth);
+    assert.equal(none.status, 404);
+  });
+
   test('владелец добавляет сотрудника: номер приводится к 7XXXXXXXXXX, дубль — 409, в списке номер скрыт', async () => {
     const r = await call('POST', '/api/staff-admin', { name: 'Айгерим', phone: '8 (701) 555-12-34' }, { authorization: BASIC });
     assert.equal(r.status, 201, JSON.stringify(r.json));

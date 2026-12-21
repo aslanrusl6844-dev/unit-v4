@@ -286,6 +286,37 @@ staffRouter.post('/products', (req, res) => saveProduct(req, res, null));
 staffRouter.put('/products/:id', (req, res) => saveProduct(req, res, req.params.id));
 
 // ---------------------------------------------------------------------
+// Переключатель «В продаже» в списке: включить — товар в приложении (без права публикации — на проверку),
+// выключить — товар убирается из приложения и переходит в черновики. Ничего не удаляется.
+// ---------------------------------------------------------------------
+const activeSchema = z.object({ active: z.boolean() });
+staffRouter.post('/products/:id/active', async (req, res) => {
+  const parsed = activeSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Нужно active: true/false' });
+  const staff = who(req);
+  const cur = await prisma.product.findFirst({ where: { id: req.params.id, ...MM_BASE_WHERE }, select: PRODUCT_SELECT });
+  if (!cur) return res.status(404).json({ error: 'Товар не найден' });
+  let data: Record<string, any>;
+  if (parsed.data.active) {
+    const miss = missingForShow({ category: cur.category, type: cur.type, price: cur.shopPrice, images: parseImages(cur.images) });
+    if (miss.length) return res.status(400).json({ error: `Чтобы выставить в продажу, заполните: ${miss.join(', ')}`, missing: miss });
+    data = staff.canPublish ? { shopActive: true, staffReview: false, shopArchived: false } : { staffReview: true };
+    const article = await maybeGenerateShopArticle({ currentShopArticle: cur.shopArticle ?? null, effectivePrice: cur.shopPrice, effectiveActive: data.shopActive });
+    if (article) data.shopArticle = article;
+  } else {
+    data = { shopActive: false, staffReview: false };
+  }
+  try {
+    const saved = await prisma.product.update({ where: { id: cur.id }, data, select: PRODUCT_SELECT });
+    logger.info({ staff: staff.id, product: cur.id, active: parsed.data.active }, '[Staff] переключатель «В продаже»');
+    res.json(toStaffProduct(saved));
+  } catch (err: any) {
+    logger.error({ err }, '[Staff] переключатель «В продаже» упал');
+    res.status(500).json({ error: 'Не удалось изменить' });
+  }
+});
+
+// ---------------------------------------------------------------------
 // Варианты (цвет, объём, размер): отдельные товары со своей ценой, остатком и фото,
 // связанные общим variantGroup — как вкладка «Варианты» в админке. В приложении
 // показываются кружками-переключателями с подписью variantLabel.
