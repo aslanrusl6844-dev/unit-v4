@@ -40,7 +40,7 @@ export function summarizeCashFlow(details: any[]): Omit<CabinetPayouts, 'clientI
   };
 }
 
-async function cabinetPayouts(creds: OzCreds, from: string, to: string): Promise<CabinetPayouts> {
+export async function cabinetPayouts(creds: OzCreds, from: string, to: string): Promise<CabinetPayouts> {
   const post = ozonPoster(creds);
   let name: string | null = null;
   try { const i = await post('/v1/seller/info', {}); name = i?.company?.name || i?.company?.legal_name || null; } catch { /* без имени */ }

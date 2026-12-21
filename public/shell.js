@@ -47,6 +47,8 @@
   ];
 
   let cfg = null;
+  let ozCabs = []; // кабинеты Ozon с сервера: [{ id, name, main }]
+  const LIVE_TABS = [['summary', 'Сводка'], ['orders', 'Заказы'], ['products', 'Товары'], ['finance', 'Финансы'], ['reviews', 'Отзывы']];
   let current = 'home';
   let cab = null;
   let skipHome = false; // переход сразу на другую вкладку My Market — главную не грузим
@@ -84,9 +86,9 @@
 
   function renderCabMenu() {
     const menu = document.getElementById('mmCabMenu'); if (!menu) return;
-    const rows = enabledCabs().map((m) => {
-      const c = CABS[m];
-      return `<button class="mmcab__row" data-cab="${m}"><span class="mmcab__ic" style="background:${c.color}">${c.letter}</span><span class="mmcab__txt"><b>${esc(c.name)}</b><small>${esc(c.sub)}</small></span>${cab === m ? '<span class="mmcab__ok">✓</span>' : '<span class="mmcab__ch">›</span>'}</button>`;
+    const rows = cabKeys().map((key) => {
+      const c = cabInfo(key);
+      return `<button class="mmcab__row" data-cab="${esc(key)}"><span class="mmcab__ic" style="background:${c.color}">${c.letter}</span><span class="mmcab__txt"><b>${esc(c.name)}</b><small>${esc(c.sub)}</small></span>${cab === key ? '<span class="mmcab__ok">✓</span>' : '<span class="mmcab__ch">›</span>'}</button>`;
     }).join('');
     const friend = cfg.friendOzon
       ? `<a class="mmcab__row" href="${esc(cfg.friendOzon.url)}/" target="_blank" rel="noopener"><span class="mmcab__ic" style="background:#7A8CA5">O</span><span class="mmcab__txt"><b>${esc(cfg.friendOzon.label)}</b><small>отдельный кабинет · откроется в новой вкладке</small></span><span class="mmcab__ch">↗</span></a>`
@@ -96,16 +98,38 @@
       <div class="mmcab__label">Кабинеты маркетплейсов — откроются шторкой</div>${rows}${friend}`;
   }
 
-  function openCab(mp) {
-    const c = CABS[mp]; if (!c) return;
-    cab = mp;
+  // Ключ кабинета: KASPI / WB / TEEZ / OZON (магазин из «Настроек») или OZON:<Client-Id> (кабинет Ozon
+  // «живыми данными»). Если кабинетов Ozon с сервера несколько — каждый отдельной строкой.
+  function cabKeys() {
+    const keys = [];
+    for (const m of enabledCabs()) {
+      if (m === 'OZON' && ozCabs.length) ozCabs.forEach((o) => keys.push(o.main ? 'OZON' : 'OZON:' + o.id));
+      else keys.push(m);
+    }
+    return keys;
+  }
+  function cabInfo(key) {
+    if (key === 'OZON' || key.startsWith('OZON:')) {
+      const id = key.split(':')[1];
+      const o = ozCabs.find((x) => (id ? x.id === id : x.main));
+      const label = o ? (o.name || `Client-Id ${o.id}`) : '';
+      if (!id) return { ...CABS.OZON, name: label ? `Ozon · ${label}` : 'Ozon', short: label || 'Ozon', sub: 'полный учёт · магазин из «Настроек»' };
+      return { ...CABS.OZON, color: '#4F7FE8', name: `Ozon · ${label}`, short: label, sub: 'данные прямо из Ozon', live: true, id, tabs: LIVE_TABS.map(([t, l]) => ['ozcab:' + t, l]) };
+    }
+    return { ...CABS[key], short: CABS[key]?.name };
+  }
+
+  function openCab(key) {
+    const c = cabInfo(key); if (!c || !c.tabs) return;
+    cab = key;
     document.body.classList.add('mm-cab');
-    document.body.dataset.mmcab = mp;
+    document.body.dataset.mmcab = c.live ? 'OZLIVE' : key;
     document.body.style.setProperty('--cabc', c.color);
-    pickMp(mp);
-    renderCabHead('overview');
-    showPage('overview');
-    setHash('cab-' + mp);
+    pickMp(c.live ? '' : key);
+    const first = c.tabs[0][0];
+    renderCabHead(first);
+    if (c.live) { window.__mmOzCab = { id: c.id, tab: 'summary' }; showPage('ozcab'); } else showPage(first);
+    setHash('cab-' + key.replace(':', '-'));
     document.querySelector('.main').scrollTop = 0;
     renderCabMenu();
     updateCabBtn();
@@ -113,8 +137,9 @@
 
   function cabTab(page) {
     renderCabHead(page);
-    showPage(page);
-    setHash(`cab-${cab}-${page}`);
+    if (page.startsWith('ozcab:')) { window.__mmOzCab = { id: cabInfo(cab).id, tab: page.slice(6) }; showPage('ozcab'); }
+    else showPage(page);
+    setHash(`cab-${cab.replace(':', '-')}-${page.replace('ozcab:', '')}`);
     document.querySelector('.main').scrollTop = 0;
   }
 
@@ -137,14 +162,14 @@
 
   function renderCabHead(page) {
     const head = document.getElementById('mmCabHead'); if (!head || !cab) return;
-    const c = CABS[cab];
-    const others = enabledCabs().filter((m) => m !== cab);
+    const c = cabInfo(cab);
+    const others = cabKeys().filter((m) => m !== cab);
     head.innerHTML = `
       <div class="mmcabhead__row">
         <span class="mmcab__ic" style="background:${c.color};width:38px;height:38px;font-size:16px">${c.letter}</span>
         <div style="min-width:0"><div class="mmcabhead__name">${esc(c.name)}</div><div class="mmcabhead__sub">${esc(c.sub)} · My Market остаётся под шторкой</div></div>
         <div class="mmcabhead__acts">
-          ${others.map((m) => `<button class="mmchip" data-cab="${m}"><i style="background:${CABS[m].color}"></i>${esc(CABS[m].name)}</button>`).join('')}
+          ${others.map((m) => `<button class="mmchip" data-cab="${esc(m)}"><i style="background:${cabInfo(m).color}"></i>${esc(cabInfo(m).short)}</button>`).join('')}
           <button class="mmx" data-cabclose aria-label="Закрыть кабинет">✕</button>
         </div>
       </div>
@@ -153,7 +178,7 @@
 
   function updateCabBtn() {
     const b = document.getElementById('mmCabBtn'); if (!b) return;
-    b.innerHTML = `${cab ? esc(CABS[cab].name) : 'My Market'} <span aria-hidden="true">⌄</span>`;
+    b.innerHTML = `${cab ? esc(cabInfo(cab).name) : 'My Market'} <span aria-hidden="true">⌄</span>`;
   }
 
   // ------------------------------------------------------------ главная как в Ozon
@@ -247,6 +272,15 @@
     const head = document.createElement('div');
     head.id = 'mmCabHead';
     document.querySelector('.main').prepend(head);
+    // Страница кабинета Ozon «живыми данными» (public/ozonCabinet.js).
+    const ozPage = document.createElement('section');
+    ozPage.className = 'page';
+    ozPage.id = 'page-ozcab';
+    ozPage.hidden = true;
+    ozPage.innerHTML = '<div id="ozcabRoot"></div>';
+    document.querySelector('.pages').appendChild(ozPage);
+    PAGE_LOADERS.ozcab = () => window.loadOzCabPage?.();
+
     const backdrop = document.createElement('div');
     backdrop.id = 'mmCabBackdrop';
     document.body.appendChild(backdrop);
@@ -287,8 +321,15 @@
     updateCabBtn();
 
     // Куда открыть: #mm-orders, #staff, #cab-OZON, #cab-OZON-orders; пусто или «overview» — главная My Market.
-    const m = /^cab-(OZON|WB|KASPI|TEEZ)(?:-(\w+))?$/.exec(startHash);
-    if (m && enabledCabs().includes(m[1])) { openCab(m[1]); if (m[2] && CABS[m[1]].tabs.some(([p]) => p === m[2])) cabTab(m[2]); return; }
+    const m = /^cab-(OZON|WB|KASPI|TEEZ)(?:-(\d+))?(?:-(\w+))?$/.exec(startHash);
+    const key = m ? (m[2] ? `${m[1]}:${m[2]}` : m[1]) : null;
+    if (key && cabKeys().includes(key)) {
+      openCab(key);
+      const c = cabInfo(key);
+      const want = m[3] ? (c.live ? 'ozcab:' + m[3] : m[3]) : null;
+      if (want && c.tabs.some(([p]) => p === want) && want !== c.tabs[0][0]) cabTab(want);
+      return;
+    }
     const mm = /^mm-(\w+)$/.exec(startHash);
     const all = [...NAV, ...MORE];
     if (mm) { const it = all.find(([, , t]) => t === 'mm:' + mm[1]); if (it) return go(it[0], it[2]); }
@@ -300,6 +341,9 @@
   (async function start() {
     try { cfg = await api('/app-config'); } catch { return; }
     if (!cfg || cfg.shop === false) return; // копия «только площадки» — старый вид
+    if ((cfg.marketplaces || []).includes('OZON')) {
+      try { ozCabs = (await api('/ozon-cabinets')).cabinets || []; } catch { ozCabs = []; }
+    }
     build();
   })();
 })();
