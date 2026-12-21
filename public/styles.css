@@ -496,3 +496,112 @@ body {
 /* Кнопки-ссылки «Озон друга» / «← Мой кабинет» выглядят как обычные кнопки */
 a.mp-filter__btn, .topbar__actions a.btn { text-decoration: none; }
 .mp-filter__link { color: var(--text); font-weight: 600; }
+
+/* =====================================================================
+   Новый вид в стиле Ozon Seller (public/shell.js). Включается классом body.mm-shell —
+   только в админке с My Market. Кабинет площадки — body.mm-cab: страница открывается
+   шторкой справа поверх My Market.
+   ===================================================================== */
+body.mm-shell { background: #FFFFFF; }
+body.mm-shell .sidebar, body.mm-shell .sidebar-backdrop, body.mm-shell .menu-toggle { display: none !important; }
+body.mm-shell .app { display: block; }
+body.mm-shell .pages { margin: 0 auto; max-width: 1280px; }
+body.mm-shell #page-mymarket > .page__head, body.mm-shell #mymarketTabs { display: none; }
+body.mm-shell:not(.mm-cab) #page-reviews > .page__head, body.mm-shell:not(.mm-cab) #page-reviews > .panel:first-of-type { display: none; }
+
+.mmtop { background: #FFFFFF; border-bottom: 1px solid #E8EBEF; position: sticky; top: 0; z-index: 900; }
+.mmtop__row, .mmtop__nav { max-width: 1280px; margin: 0 auto; padding: 0 28px; }
+.mmtop__row { display: flex; align-items: center; gap: 16px; height: 60px; }
+.mmtop__logo { border: 0; background: transparent; cursor: pointer; display: flex; align-items: baseline; gap: 6px; padding: 0; font-family: var(--font-body); }
+.mmtop__logo b { font-weight: 800; font-size: 22px; color: #5BA332; letter-spacing: -0.5px; }
+.mmtop__logo span { font-size: 16px; font-weight: 500; color: #070707; }
+.mmtop__right { margin-left: auto; display: flex; align-items: center; gap: 18px; font-size: 14px; }
+.mmtop__help { color: #5B6878; text-decoration: none; }
+.mmtop__help:hover { color: #005BFF; }
+.mmtop__nav { display: flex; gap: 22px; overflow-x: auto; scrollbar-width: none; }
+.mmtop__nav button { border: 0; background: transparent; cursor: pointer; padding: 12px 0 10px; border-bottom: 2px solid transparent; color: #5B6878; font: 500 14px var(--font-body); white-space: nowrap; }
+.mmtop__nav button:hover { color: #005BFF; }
+.mmtop__nav button.on { color: #070707; border-bottom-color: #005BFF; }
+.mmmore { position: relative; display: inline-flex; flex-direction: column; }
+.mmmenu { position: fixed; margin-top: 40px; background: #FFFFFF; border-radius: 14px; box-shadow: 0 12px 40px rgba(7,7,7,0.16); padding: 8px; display: flex; flex-direction: column; min-width: 220px; z-index: 950; }
+.mmmenu[hidden] { display: none; }
+.mmmenu button { text-align: left; padding: 9px 12px !important; border-radius: 8px; border-bottom: 0 !important; color: #070707 !important; }
+.mmmenu button:hover { background: #F2F4F7; }
+
+.mmcab { position: relative; }
+.mmcab__btn { border: 0; background: transparent; cursor: pointer; color: #5B6878; font: 500 14px var(--font-body); padding: 8px 0; }
+.mmcab__btn:hover { color: #005BFF; }
+.mmcab__menu { position: absolute; right: 0; top: 42px; width: 320px; background: #FFFFFF; border-radius: 16px; box-shadow: 0 12px 40px rgba(7,7,7,0.18); padding: 10px; z-index: 960; display: flex; flex-direction: column; gap: 2px; }
+.mmcab__menu[hidden] { display: none; }
+.mmcab__row { display: flex; align-items: center; gap: 10px; padding: 9px 8px; border: 0; border-radius: 10px; background: transparent; cursor: pointer; text-align: left; font-family: var(--font-body); color: #070707; text-decoration: none; }
+button.mmcab__row:hover, a.mmcab__row:hover { background: #F2F4F7; }
+.mmcab__me { cursor: default; border-bottom: 1px solid #E8EBEF; border-radius: 0; padding-bottom: 12px; }
+.mmcab__ic { width: 30px; height: 30px; border-radius: 8px; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12px; flex: none; }
+.mmcab__txt { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
+.mmcab__txt b { font-weight: 500; }
+.mmcab__txt small { font-size: 12px; color: #5B6878; }
+.mmcab__ok { color: #005BFF; font-weight: 800; }
+.mmcab__ch { color: #9AA5B1; }
+.mmcab__label { font-size: 12px; color: #5B6878; padding: 8px 8px 2px; }
+
+#mmCabHead, #mmCabBackdrop { display: none; }
+body.mm-cab { overflow: hidden; }
+body.mm-cab #mmCabBackdrop { display: block; position: fixed; inset: 0; background: rgba(20,24,30,0.38); z-index: 1100; }
+body.mm-cab .main { position: fixed; top: 0; right: 0; bottom: 0; width: min(1320px, calc(100vw - 64px)); overflow-y: auto; background: var(--bg); z-index: 1200; box-shadow: -12px 0 40px rgba(0,0,0,0.25); }
+body.mm-cab .pages { margin: 0; max-width: none; }
+body.mm-cab #mmCabHead { display: block; background: #FFFFFF; border-top: 4px solid var(--cabc, #005BFF); }
+.mmcabhead__row { display: flex; align-items: center; gap: 12px; padding: 14px 28px; flex-wrap: wrap; }
+.mmcabhead__name { font-weight: 700; font-size: 18px; }
+.mmcabhead__sub { font-size: 12px; color: #5B6878; }
+.mmcabhead__acts { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.mmchip { height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #E3E5E8; background: #FFFFFF; font: 13px var(--font-body); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+.mmchip i { width: 8px; height: 8px; border-radius: 4px; display: inline-block; }
+.mmx { width: 36px; height: 36px; border: 0; border-radius: 8px; background: #F2F3F5; cursor: pointer; font-size: 15px; }
+.mmcabhead__tabs { display: flex; gap: 24px; padding: 0 28px; border-bottom: 1px solid #E3E5E8; overflow-x: auto; }
+.mmcabhead__tabs button { border: 0; background: transparent; padding: 10px 0; font: 500 14px var(--font-body); cursor: pointer; color: #1F2329; border-bottom: 2px solid transparent; white-space: nowrap; }
+.mmcabhead__tabs button.on { color: var(--cabc, #005BFF); border-bottom-color: var(--cabc, #005BFF); }
+
+/* My Market: фильтр площадок и кнопки синхронизации площадок не нужны; в кабинете — только его площадка */
+body.mm-shell:not(.mm-cab) #mpFilter, body.mm-shell:not(.mm-cab) .topbar__actions { display: none !important; }
+body.mm-shell:not(.mm-cab) .topbar { position: static; max-width: 1280px; margin: 0 auto; border: 0; background: transparent; padding: 14px 28px 0; }
+body.mm-cab #mpFilter { display: none !important; }
+body.mm-cab:not([data-mmcab="KASPI"]) #syncKaspiBtn, body.mm-cab:not([data-mmcab="KASPI"]) #kaspiSyncDays,
+body.mm-cab:not([data-mmcab="OZON"]) #syncOzonBtn, body.mm-cab:not([data-mmcab="WB"]) #syncWbBtn,
+body.mm-cab:not([data-mmcab="TEEZ"]) #syncTeezBtn, body.mm-cab .topbar__actions a { display: none !important; }
+
+/* Главная My Market как в Ozon */
+#ozHome { margin-bottom: 18px; }
+.ozgrid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.ozmain { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ozmain .kpi-grid { margin: 0; }
+.ozside { display: flex; flex-direction: column; gap: 14px; }
+.ozcard { background: #FFFFFF; border: 1px solid #E8EBEF; border-radius: 20px; padding: 16px 18px; }
+.ozcard--blue { background: #EEF3FF; border-color: #EEF3FF; font-size: 14px; }
+.ozcard__h { font-weight: 600; font-size: 15px; margin-bottom: 8px; }
+.ozmuted { font-size: 13px; color: #5B6878; }
+.oztask { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 0; border: 0; border-top: 1px solid #EEF0F2; background: transparent; cursor: pointer; font: 14px var(--font-body); color: #070707; text-align: left; }
+.oztask:hover span { color: #005BFF; }
+.oztask b { margin-left: auto; min-width: 26px; height: 22px; border-radius: 11px; background: #FDECEE; color: #C21A3E; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; padding: 0 7px; }
+.ozbtn { height: 36px; padding: 0 14px; border-radius: 10px; border: 0; background: #005BFF; color: #FFFFFF; font: 600 13px var(--font-body); cursor: pointer; }
+.ozbtn--soft { background: #E8F0FF; color: #005BFF; }
+.ozsec { background: #F2F4F7; border-radius: 22px; padding: 16px; margin-top: 16px; }
+.ozsec__h { font-weight: 600; font-size: 15px; margin: 0 4px 10px; }
+.ozrec { background: #FFFFFF; border-radius: 14px; padding: 10px 14px; display: flex; align-items: center; gap: 10px; font-size: 13px; color: #5B6878; margin-bottom: 8px; }
+.ozrec b { color: #070707; }
+.ozrec .ozbtn { margin-left: auto; }
+.ozsec__cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.ozbox { background: #FFFFFF; border: 0; border-radius: 14px; padding: 14px; text-align: left; cursor: pointer; font-family: var(--font-body); color: #070707; }
+.ozbox:hover { box-shadow: 0 2px 12px rgba(7,7,7,0.08); }
+.ozbox__h { font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+.ozbox__h span { font-weight: 400; color: #5B6878; }
+.ozrow { display: flex; padding: 7px 0; font-size: 13px; color: #5B6878; border-top: 1px solid #EEF0F2; }
+.ozrow b { margin-left: auto; color: #070707; }
+
+@media (max-width: 860px) {
+  .mmtop__row, .mmtop__nav { padding: 0 14px; }
+  .mmtop__help { display: none; }
+  .ozgrid { grid-template-columns: minmax(0, 1fr); }
+  .ozsec__cards { grid-template-columns: minmax(0, 1fr); }
+  body.mm-cab .main { width: 100vw; }
+  .mmcabhead__row, .mmcabhead__tabs { padding-left: 14px; padding-right: 14px; }
+}
