@@ -1443,6 +1443,64 @@ shopAdminRouter.get('/couriers', async (_req, res) => {
   }
 });
 
+/** Начало сегодняшнего и текущего месяца по Алматы (UTC+5). */
+export function almatyStarts(now = new Date()) {
+  const shifted = new Date(now.getTime() + 5 * 3600_000);
+  const day = new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate()) - 5 * 3600_000);
+  const month = new Date(Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), 1) - 5 * 3600_000);
+  return { day, month };
+}
+
+/**
+ * Курьеры сегодня (новая админка → «Курьеры»): у кого заказы в работе (забрал / в пути),
+ * сколько выдал сегодня и за месяц, маршрут на сегодня (район/улица, без квартиры и телефона).
+ */
+shopAdminRouter.get('/couriers/today', async (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const { day, month } = almatyStarts();
+    const [orders, monthPayouts, pendingApps] = await Promise.all([
+      prisma.shopOrder.findMany({
+        where: { courierId: { not: null }, OR: [{ status: { in: ['picked', 'in_transit'] } }, { status: 'delivered', deliveredAt: { gte: day } }] },
+        select: { number: true, status: true, city: true, street: true, house: true, courierId: true, deliveredAt: true, updatedAt: true, total: true },
+        orderBy: { updatedAt: 'asc' },
+        take: 2000,
+      }),
+      prisma.courierPayout.groupBy({ by: ['courierId'], where: { createdAt: { gte: month } }, _count: { id: true }, _sum: { amount: true } }),
+      prisma.shopCourierApplication.count({ where: { status: 'pending', archived: false } }),
+    ]);
+    const byCourier = new Map<string, any>();
+    const get = (id: string) => {
+      if (!byCourier.has(id)) byCourier.set(id, { courierId: id, route: [], inWork: 0, deliveredToday: 0, month: 0, monthEarned: 0 });
+      return byCourier.get(id);
+    };
+    for (const o of orders as any[]) {
+      const c = get(o.courierId);
+      const delivered = o.status === 'delivered';
+      if (delivered) c.deliveredToday += 1; else c.inWork += 1;
+      c.route.push({ number: o.number, status: o.status, where: [o.city, o.street, o.house].filter(Boolean).join(', '), at: delivered ? o.deliveredAt : o.updatedAt, total: o.total });
+    }
+    for (const g of monthPayouts as any[]) {
+      const c = get(g.courierId);
+      c.month = g._count.id;
+      c.monthEarned = g._sum.amount ?? 0;
+    }
+    const list = [...byCourier.values()];
+    res.json({
+      couriers: list,
+      totals: {
+        onShift: list.filter((c) => c.inWork > 0 || c.deliveredToday > 0).length,
+        inWork: list.reduce((a, c) => a + c.inWork, 0),
+        deliveredToday: list.reduce((a, c) => a + c.deliveredToday, 0),
+        pendingApplications: pendingApps,
+      },
+    });
+  } catch (err: any) {
+    logger.error({ err }, '[Shop Admin] GET /couriers/today упал');
+    res.status(500).json({ error: 'Не удалось получить курьеров на сегодня' });
+  }
+});
+
 const courierBlockSchema = z.object({ active: z.boolean() });
 
 /** Заблокировать/разблокировать курьера — кнопка «Заблокировать» в
