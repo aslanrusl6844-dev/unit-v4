@@ -58,7 +58,7 @@
   .tile.drag{transform:scale(1.08);box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:2;outline:3px solid #005BFF}
   .tile .wait{position:absolute;inset:0;background:rgba(255,255,255,.55);display:flex;align-items:center;justify-content:center;font-size:12px;color:#5B6878}
   .tile video{width:100%;height:100%;object-fit:cover;pointer-events:none}
-  .tile.add{background:#fff;border:1.5px dashed #9AA5B1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;color:#005BFF}
+  .tile.add{aspect-ratio:auto;min-height:84px;background:#fff;border:1.5px dashed #9AA5B1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:12px;line-height:1.2;text-align:center;padding:4px;color:#005BFF}
   .tile .badge{position:absolute;left:4px;top:4px;background:#005BFF;color:#fff;font-size:10px;font-weight:700;border-radius:5px;padding:1px 5px}
   .tile .vb{position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.65);color:#fff;font-size:11px;border-radius:5px;padding:1px 5px}
   .tile .prog{position:absolute;inset:0;background:rgba(255,255,255,.7);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700}
@@ -135,8 +135,10 @@
         <div style="display:flex;align-items:center"><b style="font-size:15px">Фото и видео</b><span class="hint" style="margin:0 0 0 auto" id="mediaCount">0 из 15</span></div>
         <div class="hint">Первое фото — главное. Удерживайте фото и перетащите, чтобы поменять порядок. Нажмите — сделать главным или убрать.</div>
         <div class="media" id="media" style="margin-top:10px"></div>
-        <input type="file" id="pickGallery" accept="image/*,video/*" multiple hidden>
+        <input type="file" id="pickGallery" accept="image/*" multiple hidden>
         <input type="file" id="pickCamera" accept="image/*" capture="environment" hidden>
+        <input type="file" id="pickVideo" accept="video/*" multiple hidden>
+        <input type="file" id="pickRecord" accept="video/*" capture="environment" hidden>
       </div>
       <div class="card" style="margin-top:12px">
         <label class="f" for="fName" style="margin-top:0">Название</label>
@@ -416,8 +418,10 @@
     $('mediaCount').textContent = `${imgs} из ${MAX_IMAGES} фото · ${vids} из ${MAX_VIDEOS} видео`;
     const firstImg = m.findIndex((x) => x.kind === 'image');
     $('media').innerHTML = `
-      <button class="tile add" data-act="gallery"><span style="font-size:22px">🖼</span>Галерея</button>
-      <button class="tile add" data-act="camera"><span style="font-size:22px">📷</span>Камера</button>` +
+      <button class="tile add" data-act="gallery"><span style="font-size:22px">🖼</span>Фото из галереи</button>
+      <button class="tile add" data-act="camera"><span style="font-size:22px">📷</span>Снять фото</button>
+      <button class="tile add" data-act="video"><span style="font-size:22px">🎞</span>Видео из галереи</button>
+      <button class="tile add" data-act="record"><span style="font-size:22px">🎥</span>Снять видео</button>` +
       m.map((x, i) => {
         const src = x.preview || x.url || '';
         const inner = x.kind === 'video'
@@ -435,6 +439,8 @@
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.act === 'gallery') return $('pickGallery').click();
     if (b.dataset.act === 'camera') return $('pickCamera').click();
+    if (b.dataset.act === 'video') return $('pickVideo').click();
+    if (b.dataset.act === 'record') return $('pickRecord').click();
     const i = Number(b.dataset.i); const x = S.edit.media[i]; if (!x) return;
     const acts = [];
     if (x.error && x.file) acts.push(['Повторить загрузку', () => { x.error = null; startUpload(x); renderMedia(); }]);
@@ -445,10 +451,12 @@
   });
   $('pickGallery').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
   $('pickCamera').addEventListener('change', (e) => { addFiles([...e.target.files]); e.target.value = ''; });
+  $('pickVideo').addEventListener('change', (e) => { addFiles([...e.target.files], 'video'); e.target.value = ''; });
+  $('pickRecord').addEventListener('change', (e) => { addFiles([...e.target.files], 'video'); e.target.value = ''; });
 
-  function addFiles(files) {
+  function addFiles(files, hint) {
     for (const f of files) {
-      const isVideo = f.type.startsWith('video/');
+      const isVideo = hint === 'video' || f.type.startsWith('video/'); // снятое видео на части телефонов приходит без типа
       const count = S.edit.media.filter((x) => x.kind === (isVideo ? 'video' : 'image')).length;
       if (isVideo && count >= MAX_VIDEOS) { toast(`Видео — не больше ${MAX_VIDEOS}`); continue; }
       if (!isVideo && count >= MAX_IMAGES) { toast(`Фото — не больше ${MAX_IMAGES}`); continue; }
