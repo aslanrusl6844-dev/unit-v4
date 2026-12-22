@@ -36,7 +36,18 @@ export async function customerFromToken(header: string | undefined): Promise<str
 }
 
 const clean = (max: number) => z.string().trim().max(max).nullable().optional().transform((v) => (v ? v : null));
+const line = (max: number) => z.string().trim().max(max).nullable().optional().transform((v) => v ?? '');
+/** Один адрес доставки; поля — как в приложении. */
+export const addressSchema = z.object({
+  id: z.string().trim().min(1).max(60),
+  label: line(30), city: line(80), street: z.string().trim().min(1, 'Укажите улицу').max(160), house: z.string().trim().min(1, 'Укажите дом').max(30),
+  corpus: line(20), flat: line(20), entrance: line(20), floor: line(20), intercom: line(40),
+  lat: z.number().min(-90).max(90).nullable().optional().transform((v) => v ?? null),
+  lng: z.number().min(-180).max(180).nullable().optional().transform((v) => v ?? null),
+});
 export const profileSchema = z.object({
+  addresses: z.array(addressSchema).max(20, 'Можно сохранить до 20 адресов').optional(),
+  selectedAddressId: z.string().trim().max(60).nullable().optional().transform((v) => (v ? v : null)),
   firstName: clean(60),
   lastName: clean(60),
   email: z.string().trim().max(120).nullable().optional()
@@ -49,6 +60,8 @@ export const profileSchema = z.object({
 const view = (p: any) => ({
   firstName: p?.firstName ?? '', lastName: p?.lastName ?? '', email: p?.email ?? '',
   birthDate: p?.birthDate ?? '', gender: p?.gender ?? 'UNSET', avatarUrl: p?.avatarUrl ?? '',
+  // null — адресов в аккаунте ещё не сохраняли (приложение отправит свои); [] — покупатель удалил все.
+  addresses: Array.isArray(p?.addresses) ? p.addresses : null, selectedAddressId: p?.selectedAddressId ?? '',
   updatedAt: p?.updatedAt ?? null,
 });
 
@@ -62,7 +75,7 @@ export async function putProfile(phone: string, body: unknown) {
   if (!parsed.success) throw Object.assign(new Error(parsed.error.issues[0]?.message || 'Проверьте поля'), { status: 400 });
   const raw = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const data: Record<string, any> = {};
-  for (const k of ['firstName', 'lastName', 'email', 'birthDate', 'gender'] as const) if (k in raw) data[k] = (parsed.data as any)[k];
+  for (const k of ['firstName', 'lastName', 'email', 'birthDate', 'gender', 'addresses', 'selectedAddressId'] as const) if (k in raw) data[k] = (parsed.data as any)[k];
   const p = await prisma.shopCustomerProfile.upsert({ where: { phone }, create: { phone, ...data }, update: data });
   return view(p);
 }

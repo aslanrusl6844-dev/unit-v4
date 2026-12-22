@@ -1663,6 +1663,8 @@ model ShopCustomerProfile {
   birthDate String?  // ДД.ММ.ГГГГ, как вводит приложение
   gender    String?  // MALE | FEMALE | UNSET
   avatarUrl String?
+  addresses Json?    // сохранённые адреса доставки (Дом, Работа, …), до 20
+  selectedAddressId String?
   updatedAt DateTime @default(now()) @updatedAt
 }
 
