@@ -133,7 +133,8 @@ function showPage(pageName) {
     btn.classList.toggle('is-active', btn.dataset.page === pageName);
   });
 
-  window.location.hash = pageName;
+  // В новом виде адресом страницы управляет shell.js (там же — кнопка «Назад» браузера).
+  if (!window.__mmShellNav) window.location.hash = pageName;
 
   // Всегда перезагружаем данные страницы при переходе — так фильтры
   // (даты/площадка) наверху всегда отражаются актуально.
