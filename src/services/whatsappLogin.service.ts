@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
+import { recordWaOtpStatus } from './whatsappOtp.service';
 
 /**
  * Вход в My Market через WhatsApp — БЕСПЛАТНО для нас: не мы шлём код покупателю, а он нам.
@@ -101,6 +102,7 @@ export async function handleWaWebhook(body: any, reply: ReplyFn = sendWaReply): 
       // Статусы наших сообщений (коды входа): не доставлено — пишем причину от Meta в лог.
       for (const st of Array.isArray(value?.statuses) ? value.statuses : []) {
         const to = String(st?.recipient_id ?? '').slice(-4);
+        await recordWaOtpStatus(st?.id, st?.status).catch((err: any) => logger.warn({ err: String(err?.message ?? err) }, '[WaOtp] статус кода не записан'));
         if (st?.status === 'failed') {
           const e = Array.isArray(st?.errors) ? st.errors[0] : undefined;
           logger.warn({ to, code: e?.code, title: e?.title, details: e?.error_data?.details ?? e?.message }, '[WaStatus] сообщение не доставлено');
