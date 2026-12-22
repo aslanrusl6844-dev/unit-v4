@@ -65,20 +65,30 @@
   let cab = null;
   let skipHome = false; // переход сразу на другую вкладку My Market — главную не грузим
 
-  function setHash(h) { try { history.replaceState(null, '', '#' + h); } catch { /* ignore */ } }
+  // Адрес раздела: новый раздел — новая запись в истории, чтобы «Назад» в браузере вернуло на прежний.
+  let fromHistory = false;
+  function setHash(h) {
+    if (location.hash === '#' + h) return;
+    try { history[fromHistory ? 'replaceState' : 'pushState'](null, '', '#' + h); } catch { /* ignore */ }
+  }
+  // Страницу открываем мы, поэтому и адрес ставим сами (showPage его не трогает).
+  function openPage(id) {
+    window.__mmShellNav = true;
+    try { showPage(id); } finally { window.__mmShellNav = false; }
+  }
 
   function go(key, target) {
     const [kind, id] = target.split(':');
     current = key;
     if (cab) closeCab(true);
     if (kind === 'mm') {
-      skipHome = id !== 'home';
-      showPage('mymarket');
-      skipHome = false;
-      if (id !== 'home') switchMyMarketTab(id);
+      // Загрузчик страницы My Market сам берётся за главную — пропускаем, вкладку (и главную) включаем явно.
+      skipHome = true;
+      try { openPage('mymarket'); } finally { skipHome = false; }
+      switchMyMarketTab(id);
       setHash('mm-' + id);
     } else {
-      showPage(id);
+      openPage(id);
       setHash(id);
     }
     renderNav();
@@ -144,7 +154,7 @@
     pickMp(c.live ? '' : key);
     const first = c.tabs[0][0];
     renderCabHead(first);
-    if (c.live) { window.__mmOzCab = { id: c.id, tab: 'summary' }; showPage('ozcab'); } else showPage(first);
+    if (c.live) { window.__mmOzCab = { id: c.id, tab: 'summary' }; openPage('ozcab'); } else openPage(first);
     setHash('cab-' + key.replace(':', '-'));
     document.querySelector('.main').scrollTop = 0;
     renderCabMenu();
@@ -153,8 +163,8 @@
 
   function cabTab(page) {
     renderCabHead(page);
-    if (page.startsWith('ozcab:')) { window.__mmOzCab = { id: cabInfo(cab).id, tab: page.slice(6) }; showPage('ozcab'); }
-    else showPage(page);
+    if (page.startsWith('ozcab:')) { window.__mmOzCab = { id: cabInfo(cab).id, tab: page.slice(6) }; openPage('ozcab'); }
+    else openPage(page);
     setHash(`cab-${cab.replace(':', '-')}-${page.replace('ozcab:', '')}`);
     document.querySelector('.main').scrollTop = 0;
   }
@@ -340,8 +350,16 @@
     renderNav();
     updateCabBtn();
 
+    openFromHash(startHash);
+    window.addEventListener('popstate', () => {
+      fromHistory = true;
+      try { openFromHash(location.hash.replace('#', '')); } finally { fromHistory = false; }
+    });
+  }
+
+  function openFromHash(hash) {
     // Куда открыть: #mm-orders, #staff, #cab-OZON, #cab-OZON-orders; пусто или «overview» — главная My Market.
-    const m = /^cab-(OZON|WB|KASPI|TEEZ)(?:-(\d+))?(?:-(\w+))?$/.exec(startHash);
+    const m = /^cab-(OZON|WB|KASPI|TEEZ)(?:-(\d+))?(?:-(\w+))?$/.exec(hash);
     const key = m ? (m[2] ? `${m[1]}:${m[2]}` : m[1]) : null;
     if (key && cabKeys().includes(key)) {
       openCab(key);
@@ -350,10 +368,10 @@
       if (want && c.tabs.some(([p]) => p === want) && want !== c.tabs[0][0]) cabTab(want);
       return;
     }
-    const mm = /^mm-(\w+)$/.exec(startHash);
+    const mm = /^mm-(\w+)$/.exec(hash);
     const all = [...NAV, ...MORE];
     if (mm) { const it = all.find(([, , t]) => t === 'mm:' + mm[1]); if (it) return go(it[0], it[2]); }
-    const pg = all.find(([, , t]) => t === 'page:' + startHash);
+    const pg = all.find(([, , t]) => t === 'page:' + hash);
     if (pg) return go(pg[0], pg[2]);
     go('home', 'mm:home');
   }
