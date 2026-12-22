@@ -502,6 +502,15 @@ a.mp-filter__btn, .topbar__actions a.btn { text-decoration: none; }
    только в админке с My Market. Кабинет площадки — body.mm-cab: страница открывается
    шторкой справа поверх My Market.
    ===================================================================== */
+.mmboot { display: none; }
+html.mm-boot, html.mm-boot body { background: #FFFFFF; }
+html.mm-boot .app { display: none !important; }
+html.mm-boot .mmboot { display: block; }
+.mmboot .mmtop__row { border-bottom: 1px solid #E8EBEF; max-width: none; padding: 0 max(28px, calc((100% - 1224px) / 2)); }
+.mmboot .mmtop__logo { cursor: default; }
+.mmboot__wait { display: flex; align-items: center; justify-content: center; gap: 12px; padding-top: 28vh; color: #5B6878; font: 500 15px var(--font-body); }
+.mmboot__wait i { width: 22px; height: 22px; border-radius: 50%; border: 3px solid #E3F6EA; border-top-color: #5BA332; animation: mmboot 0.8s linear infinite; }
+@keyframes mmboot { to { transform: rotate(1turn); } }
 body.mm-shell { background: #FFFFFF; }
 body.mm-shell .sidebar, body.mm-shell .sidebar-backdrop, body.mm-shell .menu-toggle { display: none !important; }
 body.mm-shell .app { display: block; }
