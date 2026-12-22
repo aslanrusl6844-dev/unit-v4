@@ -133,6 +133,11 @@ export async function waOtpLimit(phone: string): Promise<null | { reason: 'phone
 
 /** Отправить код шаблоном. true — Meta приняла сообщение (и отправка засчитана в лимиты). */
 export async function sendWaOtp(phone: string, code: string): Promise<boolean> {
+  return (await sendWaOtpTracked(phone, code)) !== null;
+}
+
+/** То же, но возвращает id отправки — по нему приложение узнаёт, доставлен ли код. null — не ушло. */
+export async function sendWaOtpTracked(phone: string, code: string): Promise<string | null> {
   const body = {
     messaging_product: 'whatsapp',
     to: phone,
@@ -150,12 +155,26 @@ export async function sendWaOtp(phone: string, code: string): Promise<boolean> {
     const r = await graph(`${encodeURIComponent(waPhoneNumberId())}/messages`, { method: 'POST', body: JSON.stringify(body) });
     if (!r.ok) {
       logger.warn({ phone: phone.slice(-4), status: r.status, err: r.json?.error?.message, code: r.json?.error?.code }, '[WaOtp] код в WhatsApp не ушёл');
-      return false;
+      return null;
     }
-    await prisma.shopWaOtpSend.create({ data: { phone } });
-    return true;
+    const messageId = r.json?.messages?.[0]?.id;
+    const row = await prisma.shopWaOtpSend.create({ data: { phone, messageId: messageId ? String(messageId) : null } });
+    return row.id;
   } catch (err: any) {
     logger.warn({ phone: phone.slice(-4), err: String(err?.message ?? err) }, '[WaOtp] отправка упала');
-    return false;
+    return null;
   }
+}
+
+/** Вебхук Meta: статус нашего сообщения с кодом. Чужие сообщения (чат админки) просто не находятся. */
+export async function recordWaOtpStatus(messageId: unknown, status: unknown): Promise<void> {
+  if (typeof messageId !== 'string' || !messageId) return;
+  const value = status === 'failed' ? 'failed' : status === 'delivered' || status === 'read' ? 'delivered' : null;
+  if (value) await prisma.shopWaOtpSend.updateMany({ where: { messageId }, data: { status: value } });
+}
+
+/** Доставлен ли код: id знает только тот, кто его запросил, поэтому чужой номер так не проверить. */
+export async function waOtpDelivery(id: string): Promise<'pending' | 'delivered' | 'failed'> {
+  const row = await prisma.shopWaOtpSend.findUnique({ where: { id }, select: { status: true } });
+  return row?.status === 'failed' || row?.status === 'delivered' ? row.status : 'pending';
 }

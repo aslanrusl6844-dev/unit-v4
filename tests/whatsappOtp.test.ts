@@ -35,7 +35,9 @@ const stub: Row = {
   shopWaOtpSend: {
     findMany: async (a: Row) => sends.filter((x) => x.phone === a.where.phone && x.createdAt >= a.where.createdAt.gte).sort((p, q) => p.createdAt - q.createdAt),
     count: async (a: Row) => sends.filter((x) => x.createdAt >= a.where.createdAt.gte).length,
-    create: async (a: Row) => { const r = { phone: a.data.phone, createdAt: new Date() }; sends.push(r); return r; },
+    create: async (a: Row) => { const r = { id: `s${sends.length + 1}`, status: null, ...a.data, createdAt: new Date() }; sends.push(r); return r; },
+    findUnique: async (a: Row) => sends.find((x) => x.id === a.where.id) ?? null,
+    updateMany: async (a: Row) => { const m = sends.filter((x) => x.messageId === a.where.messageId); m.forEach((x) => Object.assign(x, a.data)); return { count: m.length }; },
   },
 };
 class StubPrismaClient {
@@ -199,6 +201,25 @@ describe('Код входа в WhatsApp', () => {
     assert.equal(r.status, 503);
     assert.equal(r.json.reason, 'wa_daily_limit');
     assert.equal(messages.length, 0);
+  });
+
+  test('статус доставки: ждём → Meta отказала → failed; чужой id и чужое сообщение ничего не меняют', async () => {
+    const { handleWaWebhook } = require('../src/services/whatsappLogin.service');
+    const hook = (id: string, status: string) => handleWaWebhook({ entry: [{ changes: [{ value: { statuses: [{ id, status, recipient_id: '77771234567' }] } }] }] });
+    const r = await call('POST', '/api/shop/auth/request-code', { phone: '77771234567', channel: 'whatsapp' });
+    const id = r.json.deliveryId;
+    assert.ok(id);
+    const st = async (deliveryId: unknown) => (await call('POST', '/api/shop/auth/code-status', { deliveryId })).json.status;
+    assert.equal(await st(id), 'pending');
+    await hook('wamid.1', 'sent');
+    await hook('wamid.other', 'failed');
+    assert.equal(await st(id), 'pending');
+    await hook('wamid.1', 'failed');
+    assert.equal(await st(id), 'failed');
+    assert.equal(await st('unknown'), 'pending');
+    assert.equal((await call('POST', '/api/shop/auth/code-status', {})).status, 400);
+    await hook('wamid.1', 'read');
+    assert.equal(await st(id), 'delivered');
   });
 
   test('Meta не приняла (нет WhatsApp на номере): 502, код удалён, в лимит не засчитан', async () => {

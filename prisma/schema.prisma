@@ -755,6 +755,10 @@ model ShopWaOtpSend {
   id        String   @id @default(cuid())
   phone     String
   createdAt DateTime @default(now())
+  /// id сообщения у Meta (wamid…) — по нему вебхук находит, чей это статус.
+  messageId String?  @unique
+  /// delivered | failed; пусто — Meta ещё не ответила.
+  status    String?
 
   @@index([phone, createdAt])
   @@index([createdAt])

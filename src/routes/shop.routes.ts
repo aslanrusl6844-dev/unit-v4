@@ -24,7 +24,7 @@ import { sendBroadcast } from '../services/pushBroadcast.service';
 import { businessRolesOf, deleteCustomerAccount } from '../services/accountDeletion.service';
 import { checkWaLogin, startWaLogin, waLoginEnabled, waLoginNumber } from '../services/whatsappLogin.service';
 import { issueCustomerToken, customerFromToken, getProfile, putProfile, putAvatar } from '../services/customerProfile.service';
-import { sendWaOtp, waOtpDailyLimit, waOtpLimit, waOtpReady } from '../services/whatsappOtp.service';
+import { sendWaOtpTracked, waOtpDailyLimit, waOtpDelivery, waOtpLimit, waOtpReady } from '../services/whatsappOtp.service';
 import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { deliveryFeeFor, deliveryFeeOfOrder } from '../config/shopDelivery';
 import { fiscalizeOrder, ofdReceiptUrl, rekassaAuto } from '../services/rekassa.service';
@@ -2210,12 +2210,13 @@ shopRouter.post('/auth/request-code', async (req, res) => {
       const waCode = String(randomInt(1000, 10000));
       const waData = { codeHash: loginCodeHash(phone, waCode), expiresAt: new Date(Date.now() + LOGIN_CODE_TTL_MS), attempts: 0, sentAt: new Date() };
       await prisma.shopLoginCode.upsert({ where: { phone }, update: waData, create: { phone, ...waData } });
-      if (!(await sendWaOtp(phone, waCode))) {
+      const deliveryId = await sendWaOtpTracked(phone, waCode);
+      if (!deliveryId) {
         await prisma.shopLoginCode.deleteMany({ where: { phone } });
         return res.status(502).json({ error: 'Не удалось отправить код в WhatsApp. Проверьте, что на этом номере есть WhatsApp, или войдите другим способом', reason: 'wa_failed' });
       }
       logger.info({ phone: phone.slice(-4) }, '[WaOtp] код отправлен в WhatsApp');
-      return res.json({ ok: true, expiresIn: Math.round(LOGIN_CODE_TTL_MS / 1000), sms: false, push: false, whatsapp: true });
+      return res.json({ ok: true, expiresIn: Math.round(LOGIN_CODE_TTL_MS / 1000), sms: false, push: false, whatsapp: true, deliveryId });
     }
     const device = await prisma.shopCustomerPushToken.findUnique({ where: { phone } });
     const code = String(randomInt(1000, 10000));
@@ -2258,6 +2259,18 @@ shopRouter.get('/auth/wa/config', async (_req, res) => {
   // otp: true — сервер может сам прислать код в WhatsApp (шаблон одобрен Meta).
   const otp = await waOtpReady().catch(() => false);
   res.json({ enabled: waLoginEnabled(), number: waLoginEnabled() ? waLoginNumber() : null, otp });
+});
+
+/** Дошёл ли код в WhatsApp: Meta сообщает об отказе через 2–4 с после отправки (нет WhatsApp на номере и т. п.). */
+shopRouter.post('/auth/code-status', async (req, res) => {
+  const id = typeof req.body?.deliveryId === 'string' ? req.body.deliveryId.slice(0, 64) : '';
+  if (!id) return res.status(400).json({ error: 'Неверные данные' });
+  try {
+    res.json({ status: await waOtpDelivery(id) });
+  } catch (err: any) {
+    logger.error({ err }, '[WaOtp] POST /auth/code-status упал');
+    res.status(500).json({ error: 'Не удалось узнать статус' });
+  }
 });
 
 shopRouter.post('/auth/wa/start', async (req, res) => {
