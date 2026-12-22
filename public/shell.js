@@ -358,12 +358,23 @@
     go('home', 'mm:home');
   }
 
+  // Заставка из index.html (html.mm-boot) прячет прежний каркас, пока новый вид не собран.
+  const endBoot = () => document.documentElement.classList.remove('mm-boot');
+  const rememberOldView = (on) => { try { if (on) localStorage.setItem('mmOldView', '1'); else localStorage.removeItem('mmOldView'); } catch { /* хранилище закрыто */ } };
+
   (async function start() {
-    try { cfg = await api('/app-config'); } catch { return; }
-    if (!cfg || cfg.shop === false) return; // копия «только площадки» — старый вид
-    if ((cfg.marketplaces || []).includes('OZON')) {
-      try { ozCabs = (await api('/ozon-cabinets')).cabinets || []; } catch { ozCabs = []; }
+    clearTimeout(window.__mmBootTimer); // дальше заставку снимаем сами: окно входа может висеть долго
+    try {
+      // Кабинеты Ozon спрашиваем сразу, не дожидаясь настроек, — открывается быстрее.
+      const cabs = api('/ozon-cabinets').then((r) => r.cabinets || [], () => []);
+      try { cfg = await api('/app-config'); } catch { return; }
+      if (!cfg) return;
+      rememberOldView(cfg.shop === false);
+      if (cfg.shop === false) return; // копия «только площадки» — старый вид
+      if ((cfg.marketplaces || []).includes('OZON')) ozCabs = await cabs;
+      build();
+    } finally {
+      endBoot();
     }
-    build();
   })();
 })();

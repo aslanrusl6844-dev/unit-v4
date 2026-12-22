@@ -7,8 +7,23 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/styles.css" />
+<script>
+/* Пока shell.js не собрал новый вид, прежний каркас не показываем — только шапку My Market.
+   На копии «только площадки» (запомнили с прошлого раза) прежний вид и нужен, заставки нет.
+   Если скрипты не загрузились за 12 секунд — открываем страницу как есть. */
+(function () {
+  try { if (localStorage.getItem('mmOldView') === '1') return; } catch (e) { /* хранилище закрыто */ }
+  document.documentElement.classList.add('mm-boot');
+  window.__mmBootTimer = setTimeout(function () { document.documentElement.classList.remove('mm-boot'); }, 12000);
+})();
+</script>
 </head>
 <body>
+
+<div class="mmboot" aria-live="polite">
+  <div class="mmtop__row"><span class="mmtop__logo"><b>MY MARKET</b><span>Seller</span></span></div>
+  <div class="mmboot__wait"><i></i>Загружаем…</div>
+</div>
 
 <div class="app">
 
