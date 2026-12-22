@@ -87,3 +87,23 @@ test('маршруты /api/shop/me/*: без токена — 401; с токе�
   const bad = await call('PUT', '/api/shop/me/profile', { email: 'x' }, { authorization: `Bearer ${t}` });
   assert.equal(bad.status, 400);
 });
+
+test('адреса в аккаунте: сохраняются, не задевают имя, пустой список ≠ «не сохраняли», мусор — 400', async () => {
+  const t = await svc.issueCustomerToken('77015556677');
+  const h = { authorization: `Bearer ${t}` };
+  await call('PUT', '/api/shop/me/profile', { firstName: 'Аслан' }, h);
+  assert.equal((await call('GET', '/api/shop/me/profile', undefined, h)).json.addresses, null);
+  const home = { id: 'adr-1', label: 'Дом', city: 'Алматы', street: 'Абая', house: '150', flat: '12', lat: 43.2, lng: 76.9, comment: 'лишнее поле' };
+  const saved = await call('PUT', '/api/shop/me/profile', { addresses: [home], selectedAddressId: 'adr-1' }, h);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.firstName, 'Аслан');
+  assert.equal(saved.json.addresses[0].street, 'Абая');
+  assert.equal(saved.json.addresses[0].corpus, '');
+  assert.equal('comment' in saved.json.addresses[0], false);
+  assert.equal(saved.json.selectedAddressId, 'adr-1');
+  // старое приложение шлёт только имя — адреса остаются
+  assert.equal((await call('PUT', '/api/shop/me/profile', { firstName: 'А' }, h)).json.addresses.length, 1);
+  assert.equal((await call('PUT', '/api/shop/me/profile', { addresses: [{ ...home, house: '' }] }, h)).status, 400);
+  assert.deepEqual((await call('PUT', '/api/shop/me/profile', { addresses: [], selectedAddressId: '' }, h)).json.addresses, []);
+  assert.equal((await call('PUT', '/api/shop/me/profile', { addresses: [home] })).status, 401);
+});

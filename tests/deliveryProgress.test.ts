@@ -131,3 +131,13 @@ test('ручная кнопка «Машина выехала» главнее �
   const r = buildDelivery(order({ shippedAt: d('2026-10-31T01:00:00Z') }), d('2026-10-31T10:00:00Z'))!; // выехала 31 окт 06:00
   assert.equal(r.title, 'День 1 из 3 · в пути');
 });
+
+test('Алматы: обещанный день давно прошёл — не «Доставим сегодня»', () => {
+  const paidAt = new Date('2026-11-16T15:12:00Z');
+  const o: any = { status: 'paid', city: 'Алматы', createdAt: paidAt, paidAt, updatedAt: paidAt, deliveredAt: null, shippedAt: null, arrivedAt: null };
+  const d = buildDelivery(o, new Date('2026-12-22T05:00:00Z'))!;
+  assert.equal(d.title, 'Уточняем дату доставки');
+  assert.match(d.subtitle, /планировали 18 ноября/);
+  assert.ok(!JSON.stringify(d).includes('сегодня'));
+  assert.equal(d.note, 'Курьер задерживается');
+});

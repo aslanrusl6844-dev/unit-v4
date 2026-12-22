@@ -124,18 +124,23 @@ function buildExpress(o: DeliveryOrderInput, paidAt: Date, delivered: boolean, c
   const l = local(now);
   const late = dayNumber(now) > dayNumber(promised) || (dayNumber(now) === dayNumber(promised) && l.h >= DELAY_NOTICE_HOUR);
   const note = late ? DELAY_NOTE : null;
+  // Обещанный день уже прошёл: «Доставим сегодня · 18 ноября» вводило бы в заблуждение.
+  const overdue = dayNumber(now) > dayNumber(promised);
+  const title = overdue ? 'Уточняем дату доставки' : `Доставим ${rel}`;
+  const subtitle = overdue ? `${HUB_CITY} · планировали ${promisedLabel}` : `${HUB_CITY} · ${promisedLabel}`;
+  const courierWhen = overdue ? 'дату уточняем' : `${rel}, ${promisedLabel}`;
   if (courierStage) {
-    return finish('express', `Доставим ${rel}`, `${HUB_CITY} · ${promisedLabel}`, vehicle, [
+    return finish('express', title, subtitle, vehicle, [
       paid,
       step('Собран на складе', '', 'done', vehicle),
-      step('Курьер привезёт вам', `${rel}, ${promisedLabel}`, 'now', vehicle),
+      step('Курьер привезёт вам', courierWhen, 'now', vehicle),
       step('Заказ выдан', 'код придёт уведомлением', 'todo', vehicle),
     ], note);
   }
-  return finish('express', `Доставим ${rel}`, `${HUB_CITY} · ${promisedLabel}`, vehicle, [
+  return finish('express', title, subtitle, vehicle, [
     paid,
     step('Собираем заказ', 'готовим к отправке', 'now', vehicle),
-    step('Курьер привезёт вам', `${rel}, ${promisedLabel}`, 'todo', vehicle),
+    step('Курьер привезёт вам', courierWhen, 'todo', vehicle),
     step('Заказ выдан', 'код придёт уведомлением', 'todo', vehicle),
   ], note);
 }
