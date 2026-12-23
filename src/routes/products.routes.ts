@@ -7,6 +7,7 @@ import { getAllKaspiCategoriesWithRates } from '../integrations/kaspi.categories
 import { SHOP_TYPE_REQUIRED_FOR_SALE } from '../config/shopRules';
 import { maybeGenerateShopArticle } from '../services/shopArticle';
 import { isValidShopCategory } from '../config/shopCategories';
+import { liveError, liveSchema } from '../services/liveGoods';
 import { quantityVariantsSchema, detailsSchema, videosSchema, serializeJsonArray, hangerSchema, displayModeSchema } from '../services/productExtras';
 
 export const productsRouter = Router();
@@ -84,6 +85,7 @@ const productSchema = z.object({
   details: detailsSchema.optional().nullable(),
   videos: videosSchema.optional(), // до 3 видео товара (URL)
   hanger: hangerSchema.optional().nullable(), // одежда «на вешалке»: фото спереди/сбоку/сзади; null — убрать
+  live: z.unknown().superRefine((v, ctx) => { const e = v == null ? null : liveError(v); if (e) ctx.addIssue({ code: 'custom', message: e }); }).optional(), // «Оживить товар»: свет, экран, 3D; null — убрать
   sizes: z.array(z.string().trim().min(1).max(12)).max(20).optional(), // размеры одежды: S, M, L, XL…
   displayMode: displayModeSchema.optional().nullable(), // card / hanger (одежда, сумки) / shelf (обувь)
   shelfImage: z.string().trim().regex(/^https?:\/\/\S+$/i).max(2000).optional().nullable(), // фото для полочки
@@ -107,6 +109,7 @@ productsRouter.post('/', async (req, res) => {
   if (parsed.data.quantityVariants !== undefined) (data as any).quantityVariants = serializeJsonArray(parsed.data.quantityVariants);
   if (parsed.data.details !== undefined) (data as any).details = parsed.data.details ?? [];
   if (parsed.data.hanger !== undefined) (data as any).hanger = parsed.data.hanger ?? Prisma.DbNull;
+  if (parsed.data.live !== undefined) (data as any).live = parsed.data.live == null ? Prisma.DbNull : liveSchema.parse(parsed.data.live);
   if (parsed.data.sizes !== undefined) (data as any).sizes = [...new Set(parsed.data.sizes)];
   if (parsed.data.displayMode !== undefined) (data as any).displayMode = parsed.data.displayMode;
   if (parsed.data.shelfImage !== undefined) (data as any).shelfImage = parsed.data.shelfImage;
@@ -356,6 +359,7 @@ productsRouter.put('/:id', async (req, res) => {
   if (parsed.data.quantityVariants !== undefined) data.quantityVariants = serializeJsonArray(parsed.data.quantityVariants);
   if (parsed.data.details !== undefined) data.details = parsed.data.details ?? [];
   if (parsed.data.hanger !== undefined) data.hanger = parsed.data.hanger ?? Prisma.DbNull;
+  if (parsed.data.live !== undefined) data.live = parsed.data.live == null ? Prisma.DbNull : liveSchema.parse(parsed.data.live);
   if (parsed.data.sizes !== undefined) data.sizes = [...new Set(parsed.data.sizes)];
   if (parsed.data.displayMode !== undefined) data.displayMode = parsed.data.displayMode;
   if (parsed.data.shelfImage !== undefined) data.shelfImage = parsed.data.shelfImage;

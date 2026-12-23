@@ -5,6 +5,7 @@ import { z } from 'zod';
 import multer from 'multer';
 import { put } from '@vercel/blob';
 import { prisma } from '../db/prisma';
+import { liveForApp } from '../services/liveGoods';
 import { parseQuantityVariants, parseDetails, parseVideos, parseHanger, resolveDisplayMode } from '../services/productExtras';
 import { getSearchSuggestions } from '../services/searchSuggestions.service';
 import { MAX_CITY_IMAGES, resolveCity } from '../config/cities';
@@ -153,6 +154,8 @@ export function toShopProduct(p: any) {
     // Фото вешалки отдаём только в режиме вешалки — иначе старые версии приложения повесили бы обувь.
     hanger: resolveDisplayMode(p) === 'hanger' ? parseHanger(p.hanger) : null,
     shelfImage: resolveDisplayMode(p) === 'shelf' ? p.shelfImage : null,
+    // «Оживить товар»: свет, экран или 3D (страница /live/ на этом же сервере). null — обычная карточка.
+    live: p.live ? liveForApp(p.live) : null,
     // Размеры одежды (S, M, L…): приложение просит выбрать размер перед «В корзину».
     sizes: Array.isArray(p.sizes) ? p.sizes : [],
     // «Мир одежды»: раздел (women/men/kids/unisex) и бренд; не задано — null.

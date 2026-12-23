@@ -30,6 +30,7 @@ import { telegramAgentRouter } from './routes/telegramAgent.routes';
 import { ozonBotRouter } from './routes/ozonBot.routes';
 import { whatsappRouter } from './routes/whatsapp.routes';
 import { waChatRouter } from './routes/waChat.routes';
+import { liveMediaHandler } from './services/liveGoods';
 import { shopRouter } from './routes/shop.routes';
 import { shopAdminRouter } from './routes/shopAdmin.routes';
 import { shopMediaRouter } from './routes/shopMedia.routes';
@@ -221,6 +222,7 @@ app.use('/api/shop-admin', shopAdminRouter);
 // раздел полностью отдельный от shopAdminRouter/shopRouter выше.
 app.use('/api/shop', yardRouter);
 app.use('/api/shop', categoriesRouter);
+app.get('/live-media', (req, res) => { void liveMediaHandler(req, res); }); // фото и ролики «живых» товаров — только из наших хранилищ
 app.use('/api/yard-admin', yardAdminRouter);
 app.use('/api/push-admin', pushAdminRouter);
 // Telegram-бот для заведения товаров (вебхук публичный по секрету, /setup — админский).
