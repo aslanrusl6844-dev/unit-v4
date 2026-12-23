@@ -9,6 +9,7 @@ export interface CatalogItem {
   stock?: number | null; info?: string;
   /** Полный состав и характеристики — для «найденных товаров» в промпте. */
   details?: string;
+  brand?: string | null;
   /** Витрины (бренды/магазины), в которых лежит товар. */
   showcases?: string[];
 }
@@ -174,7 +175,10 @@ export async function loadCatalog(): Promise<Catalog> {
     if (seen.has(r.id)) continue;
     seen.add(r.id);
     const p = toShopProduct(r);
-    const chars = (p.characteristics ?? []).map((c: any) => `${c.name}: ${c.value}`).join('; ');
+    const chars = [
+      ...(p.characteristics ?? []).map((c: any) => `${c.name}: ${c.value}`),
+      p.brand ? `Бренд: ${p.brand}` : '', p.sizes.length ? `Размеры: ${p.sizes.join(', ')}` : '',
+    ].filter(Boolean).join('; ');
     const clean = (x: unknown) => String(x ?? '').replace(/\s+/g, ' ').trim();
     const sc = scByProduct.get(r.id) ?? [];
     for (const l of links as any[]) if (l.productId === r.id) countBySc.set(l.showcaseId, (countBySc.get(l.showcaseId) ?? 0) + 1);
@@ -187,7 +191,7 @@ export async function loadCatalog(): Promise<Catalog> {
         p.composition ? `состав: ${clean(p.composition).slice(0, 700)}` : '',
         chars ? `характеристики: ${clean(chars).slice(0, 300)}` : '',
       ].filter(Boolean).join(' | '),
-      showcases: sc,
+      showcases: sc, brand: p.brand,
       image: Array.isArray(p.images) && p.images[0] ? String(p.images[0]) : null,
     });
   }

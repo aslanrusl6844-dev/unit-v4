@@ -3,6 +3,7 @@ import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { SHOP_CATEGORIES } from '../config/shopCategories';
 import { supportRouter } from './support.routes';
+import { addStrike, answerPhoto, photoGate, phrase, preparePhoto } from '../services/assistantPhoto.service';
 import { MAX_AUDIO_BYTES, audioMime, transcribeAudio } from '../services/speechToText.service';
 import {
   ChatMessage, DEFAULT_MODEL, buildSystemPrompt, fallbackRelatedSkus, skusFromToolResult, missingProductSkus, diverseSample, extractSkus, loadCatalog, matchShowcases, rankProducts, runAssistant,
@@ -30,6 +31,15 @@ function limited(ip: string): boolean {
   return arr.length > 20;
 }
 
+/** Адрес клиента: за nginx сам req.ip — это 127.0.0.1, один на всех, и лимит стал бы общим. */
+export function clientIp(req: { ip?: string; headers: Record<string, any> }): string {
+  const ip = String(req.ip ?? '').replace(/^::ffff:/, '');
+  if (ip && ip !== '127.0.0.1' && ip !== '::1') return ip;
+  // Последний адрес дописывает наш nginx, предыдущие мог прислать сам клиент.
+  const fwd = String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim();
+  return fwd || String(req.headers['x-real-ip'] ?? '').trim() || ip || 'x';
+}
+
 export function stripUiMarkers(text: string): string {
   return text.replace(/\{\{\s*все:[^}]*\}\}/g, '').replace(/\[\[[^\]]*\]\]/g, '').trim();
 }
@@ -51,7 +61,7 @@ export function sanitizeMessages(raw: unknown): ChatMessage[] {
  * Дальше приложение отправляет этот текст Баурсаку обычным запросом.
  */
 assistantRouter.post('/transcribe', express.raw({ type: () => true, limit: MAX_AUDIO_BYTES }), async (req, res) => {
-  if (limited(req.ip || 'x')) return res.status(429).json({ error: 'Слишком часто, подождите минуту' });
+  if (limited(clientIp(req))) return res.status(429).json({ error: 'Слишком часто, подождите минуту' });
   const audio = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
   if (audio.length < 800) return res.status(400).json({ error: 'Пустая запись' });
   try {
@@ -66,10 +76,55 @@ assistantRouter.post('/transcribe', express.raw({ type: () => true, limit: MAX_A
   }
 });
 
+/**
+ * Фото покупателя: { image: base64 (jpeg/png/webp), text? } → поток событий:
+ * stage {stage: look|search}, delta {text}, photo {verdict, matches: [{sku, level}], note}, done | error.
+ * Снимок не сохраняем; в логе — только вердикт.
+ */
+assistantRouter.post('/photo', async (req, res) => {
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  if (!apiKey) return res.status(503).json({ error: 'Ассистент пока не подключён (нет ANTHROPIC_API_KEY)' });
+  if (limited(clientIp(req))) return res.status(429).json({ error: 'Слишком часто, подождите минуту' });
+  const lang = String(req.header('x-app-lang') ?? '').slice(0, 5).toLowerCase() || null;
+  // Телефоны одного оператора часто выходят с одного адреса, поэтому считаем по установке приложения.
+  const device = String(req.header('x-device-id') ?? '').replace(/[^\w-]/g, '').slice(0, 64);
+  const client = device.length >= 8 ? `d:${device}` : `ip:${clientIp(req)}`;
+  const gate = photoGate(client);
+  const photo = gate === 'ok' ? await preparePhoto(req.body?.image) : null;
+
+  res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  const send = (event: string, data: unknown) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  const finish = (text: string, verdict: string, matches: unknown[] = [], note = '') => {
+    send('photo', { verdict, matches, note });
+    send('delta', { text });
+    send('done', {});
+    res.end();
+  };
+  if (gate !== 'ok') return finish(phrase(gate, lang), gate);
+  if (!photo) return finish(phrase('bad_file', lang), 'bad_file');
+
+  const ac = new AbortController();
+  res.on('close', () => ac.abort());
+  try {
+    const t0 = Date.now();
+    const a = await answerPhoto({
+      apiKey, photo, lang, text: typeof req.body?.text === 'string' ? req.body.text.trim() : '', catalog: await loadCatalog(),
+      signal: ac.signal, onStage: (stage) => send('stage', { stage }),
+    });
+    if (a.verdict === 'explicit') addStrike(client);
+    logger.info({ ms: Date.now() - t0, verdict: a.verdict, matches: a.matches.length }, 'assistant photo');
+    finish(a.text, a.verdict, a.matches, a.note);
+  } catch (e: any) {
+    if (!ac.signal.aborted) logger.error({ err: e }, 'assistant photo error');
+    send('error', { message: 'Не получилось посмотреть фото, попробуйте ещё раз' });
+    res.end();
+  }
+});
+
 assistantRouter.post('/', async (req, res) => {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) return res.status(503).json({ error: 'Ассистент пока не подключён (нет ANTHROPIC_API_KEY)' });
-  if (limited(req.ip || 'x')) return res.status(429).json({ error: 'Слишком часто, подождите минуту' });
+  if (limited(clientIp(req))) return res.status(429).json({ error: 'Слишком часто, подождите минуту' });
   const messages = sanitizeMessages(req.body?.messages);
   if (!messages.length || messages[messages.length - 1].role !== 'user') return res.status(400).json({ error: 'Нужен хотя бы один вопрос' });
 
