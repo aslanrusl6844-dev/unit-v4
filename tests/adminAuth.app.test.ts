@@ -145,7 +145,7 @@ function collectRoutes(stack: any[], prefix: string, out: RouteInfo[]): void {
 }
 
 // Независимое от реализации описание ожидаемых публичных путей.
-const EXPECTED_PUBLIC_EXACT = ['/api/health', '/api/ops/env-handoff', '/api/kaspi/price-feed.xml', '/api/ozon-bot/webhook', '/api/whatsapp/webhook', '/api/telegram-agent/webhook', '/api/telegram-agent/scene', '/api/telegram-agent/support-idle'];
+const EXPECTED_PUBLIC_EXACT = ['/api/health', '/api/kaspi/price-feed.xml', '/api/ozon-bot/webhook', '/api/whatsapp/webhook', '/api/telegram-agent/webhook', '/api/telegram-agent/scene', '/api/telegram-agent/support-idle'];
 function expectedPublic(p: string): boolean {
   if (EXPECTED_PUBLIC_EXACT.includes(p)) return true;
   // /api/staff/* — свой вход (токен сотрудника), проверяется ниже отдельно.
@@ -242,7 +242,7 @@ describe('Express-приложение целиком (src/expressApp.ts)', () =
 
   test('публичные маршруты не отклоняются защитой админки (без x-app-key приложение отвечает своим 401)', async () => {
     for (const r of routes.filter((x) => expectedPublic(x.path))) {
-      if (r.path === '/api/ops/env-handoff' || r.path === '/api/kaspi/price-feed.xml' || r.path === '/api/ozon-bot/webhook' || r.path === '/api/whatsapp/webhook' || r.path === '/api/telegram-agent/webhook' || r.path === '/api/telegram-agent/scene' || r.path === '/api/telegram-agent/support-idle') continue; // публичные, свои тесты
+      if (r.path === '/api/kaspi/price-feed.xml' || r.path === '/api/ozon-bot/webhook' || r.path === '/api/whatsapp/webhook' || r.path === '/api/telegram-agent/webhook' || r.path === '/api/telegram-agent/scene' || r.path === '/api/telegram-agent/support-idle') continue; // публичные, свои тесты
       const res = await request(port, { method: r.method, path: r.path });
       assert.equal(deniedByGuard(res), false, `${r.method} ${r.path}`);
       if (r.path.startsWith('/api/staff/') && r.path !== '/api/staff/auth/request-code' && r.path !== '/api/staff/auth/verify') {

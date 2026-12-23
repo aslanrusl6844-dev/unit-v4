@@ -15,7 +15,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     // Отдельная функция Vercel — middleware Express сюда не доходит, поэтому
     // вход администратора проверяется здесь (тот же модуль, что и в Express).
-    if (!guardNodeRequest(req, res)) return;
+    if (!(await guardNodeRequest(req, res))) return;
 
     if (req.method === 'GET') {
       return res.status(200).json(await getKaspiStore());

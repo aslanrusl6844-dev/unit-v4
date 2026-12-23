@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'crypto';
 import type { IncomingMessage, ServerResponse } from 'http';
 import type { NextFunction, Request, Response } from 'express';
+import { alertOwner, clientIp, deviceTrusted, loadTwoFa, loginGuard, readCookie, twoFaEnabled, twoFaOff } from '../services/adminSecurity.service';
 
 /**
  * Защита административных API (Basic-авторизация, ADMIN_USER / ADMIN_PASSWORD).
@@ -24,6 +25,9 @@ import type { NextFunction, Request, Response } from 'express';
  *    проходят.
  *  - Секреты, заголовок Authorization и персональные данные не логируются и
  *    не попадают в ответы.
+ *
+ *  - Поверх пароля (guardAdmin): блокировка подбора по адресу и второй шаг — код из
+ *    телефона, если владелец его включил (services/adminSecurity.service.ts).
  *
  * Модуль не зависит от Express: evaluateAdminAccess работает с любым
  * Node-запросом, поэтому его же используют точки входа Vercel (api/index.ts,
@@ -49,8 +53,8 @@ export type GuardDecision =
   | { allow: true }
   | {
       allow: false;
-      status: 401 | 403 | 503;
-      code: 'ADMIN_AUTH_REQUIRED' | 'ADMIN_AUTH_NOT_CONFIGURED' | 'CSRF_BLOCKED';
+      status: 401 | 403 | 429 | 503;
+      code: 'ADMIN_AUTH_REQUIRED' | 'ADMIN_AUTH_NOT_CONFIGURED' | 'CSRF_BLOCKED' | 'ADMIN_LOGIN_BLOCKED' | 'ADMIN_2FA_REQUIRED' | 'ADMIN_2FA_UNAVAILABLE';
       error: string;
       headers: Record<string, string>;
     };
@@ -130,7 +134,6 @@ function isApiPath(path: string): boolean {
  */
 export function isPublicApiPath(path: string): boolean {
   if (path === '/api/health') return true;
-  if (path === '/api/ops/env-handoff') return true; // ответ зашифрован ключом сервера PS.kz, временно
   if (path === '/api/kaspi/price-feed.xml') return true;
   if (path === '/api/whatsapp/webhook') return true; // вход через WhatsApp: GET — verify token, POST — подпись Meta
   if (path === '/api/ozon-bot/webhook') return true; // отдельный Озон-бот: защита — секрет Telegram в заголовке
@@ -258,6 +261,55 @@ export function evaluateAdminAccess(
 // Адаптеры
 // ---------------------------------------------------------------------
 
+/** Что доступно с верным паролем, но ещё без кода из телефона: узнать состояние и ввести код. */
+const BEFORE_2FA = new Set(['/api/admin-security/status', '/api/admin-security/verify']);
+
+/**
+ * Полная проверка входа: пароль + блокировка подбора + второй шаг.
+ *  - 5 разных неверных паролей с одного адреса → 15 минут 429 даже для верного пароля
+ *    (иначе перебор продолжался бы). Устройство, уже подтверждённое кодом, не блокируется.
+ *  - Запрос без Authorization попыткой не считается: браузер сначала всегда шлёт такой.
+ */
+export async function guardAdmin(
+  req: GuardRequest & { socket?: { remoteAddress?: string } },
+  creds: AdminCredentials = readAdminCredentialsFromEnv(),
+): Promise<GuardDecision> {
+  const base = evaluateAdminAccess(req, creds);
+  const path = normalizeRequestPath(req.url);
+  if (path !== null && (!isApiPath(path) || isPublicApiPath(path))) return base;
+  if (!base.allow && base.status === 503) return base;
+
+  // Чужой запрос без верного пароля и без cookie устройства до базы не доходит вовсе.
+  const loaded = base.allow || readCookie(req.headers['cookie']) ? (await loadTwoFa()) || twoFaOff() : false;
+  const trusted = loaded && twoFaEnabled() && deviceTrusted(req.headers['cookie']);
+  const ip = clientIp(req);
+  const auth = firstHeader(req.headers['authorization']);
+
+  if (auth && !trusted) {
+    const wait = loginGuard.blockedFor(ip);
+    if (wait) {
+      return {
+        allow: false, status: 429, code: 'ADMIN_LOGIN_BLOCKED',
+        error: `Слишком много неверных паролей. Попробуйте через ${Math.ceil(wait / 60)} мин.`,
+        headers: { 'Cache-Control': 'no-store', 'Retry-After': String(wait) },
+      };
+    }
+  }
+  if (!base.allow) {
+    if (base.code === 'ADMIN_AUTH_REQUIRED' && auth && !trusted && loginGuard.fail(ip, auth)) {
+      alertOwner('login-block', `🚨 Админка My Market: кто-то подбирает пароль (адрес ${ip}). Вход с этого адреса закрыт на 15 минут.`);
+    }
+    return base;
+  }
+  if (!loaded) {
+    return { allow: false, status: 503, code: 'ADMIN_2FA_UNAVAILABLE', error: 'База данных не отвечает, вход временно закрыт', headers: { 'Cache-Control': 'no-store' } };
+  }
+  if (twoFaEnabled() && !trusted && !(path !== null && BEFORE_2FA.has(path))) {
+    return { allow: false, status: 403, code: 'ADMIN_2FA_REQUIRED', error: 'Введите код из приложения на телефоне', headers: { 'Cache-Control': 'no-store', 'X-Admin-2FA': 'required' } };
+  }
+  return base;
+}
+
 function sendDenied(res: ServerResponse, d: Extract<GuardDecision, { allow: false }>): void {
   res.statusCode = d.status;
   for (const [k, v] of Object.entries(d.headers)) res.setHeader(k, v);
@@ -268,12 +320,9 @@ function sendDenied(res: ServerResponse, d: Extract<GuardDecision, { allow: fals
 /** Express: ставится в expressApp.ts сразу после cors(), до разбора тела. */
 export function adminAuthMiddleware(credsProvider: () => AdminCredentials = readAdminCredentialsFromEnv) {
   return (req: Request, res: Response, next: NextFunction) => {
-    const decision = evaluateAdminAccess(
-      { method: req.method, url: req.originalUrl || req.url, headers: req.headers },
-      credsProvider(),
-    );
-    if (decision.allow) return next();
-    sendDenied(res, decision);
+    guardAdmin({ method: req.method, url: req.originalUrl || req.url, headers: req.headers, socket: req.socket }, credsProvider())
+      .then((decision) => { if (decision.allow) next(); else sendDenied(res, decision); })
+      .catch(next);
   };
 }
 
@@ -281,12 +330,12 @@ export function adminAuthMiddleware(credsProvider: () => AdminCredentials = read
  * Точки входа Vercel вне Express: true — можно продолжать, false — ответ уже
  * отправлен (401/403/503), дальше ничего делать не нужно.
  */
-export function guardNodeRequest(
+export async function guardNodeRequest(
   req: IncomingMessage,
   res: ServerResponse,
   credsProvider: () => AdminCredentials = readAdminCredentialsFromEnv,
-): boolean {
-  const decision = evaluateAdminAccess({ method: req.method, url: req.url, headers: req.headers }, credsProvider());
+): Promise<boolean> {
+  const decision = await guardAdmin({ method: req.method, url: req.url, headers: req.headers, socket: req.socket }, credsProvider());
   if (decision.allow) return true;
   sendDenied(res, decision);
   return false;
