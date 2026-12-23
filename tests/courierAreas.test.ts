@@ -91,7 +91,15 @@ test('район: микрорайон, иначе ЖК; за городом —
 test('адрес принимаем, только если совпали город, дом и улица', () => {
   const it = bld('улица Розыбакиева', '247/1', 43.2, 76.9, [['city', 'Алматы'], ['district', 'Бостандыкский район']]);
   assert.equal(a.sameAddress(it, { city: 'Алматы', street: 'ул. Розыбакиева', house: 'дом 247/1' }), true);
-  assert.equal(a.sameAddress(it, { city: 'Алматы', street: 'ул. Розыбакиева', house: '247' }), false);
+  assert.equal(a.sameAddress(it, { city: 'Алматы', street: 'ул. Розыбакиева', house: '247' }), true);
+  assert.equal(a.sameAddress(it, { city: 'Алматы', street: 'ул. Розыбакиева', house: '24' }), false);
+  const j = bld('улица Жунисова', '10 к16', 1, 1, [['city', 'Алматы']]);
+  assert.equal(a.sameAddress(j, { city: 'Алматы', street: 'Жунисова', house: '10/16' }), true);
+  assert.equal(a.sameAddress(j, { city: 'Алматы', street: 'Жунисова', house: '10/1' }), false);
+  assert.equal(a.sameAddress(bld('микрорайон Орбита-4', '3', 1, 1, [['city', 'Алматы']]), { city: 'Алматы', street: 'мкр Орбита-3', house: '3' }), false);
+  assert.deepEqual(a.splitStreet('жунисова10/16'), { street: 'жунисова', house: '10/16' });
+  assert.equal(a.splitStreet('8 мкр'), null);
+  assert.equal(a.cleanAreaName('8-й м-н'), '8-й мкр');
   assert.equal(a.sameAddress(it, { city: 'Астана', street: 'ул. Розыбакиева', house: '247/1' }), false);
   assert.equal(a.sameAddress(it, { city: 'Алматы', street: 'Тимирязева', house: '247/1' }), false);
   assert.equal(a.sameAddress(bld('микрорайон Аксай 2', '24', 1, 1, [['city', 'Алматы']]), { city: 'Алматы', street: 'мкр Аксай-2', house: '24' }), true);

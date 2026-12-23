@@ -22,7 +22,8 @@ export function cleanAreaName(raw: string): string {
     .replace(/\s+/g, ' ').trim();
   // 2ГИС пишет один и тот же комплекс по-разному: «Алма-сити 5», «Alma city 5», «Alma City 4/2».
   const m = /^(?:алма|alma)[\s-]*(?:сити|city)\s*(\d+)?(?:\/\d+)?$/i.exec(s);
-  return m ? `Alma City${m[1] ? ` ${m[1]}` : ''}` : s;
+  if (m) return `Alma City${m[1] ? ` ${m[1]}` : ''}`;
+  return /^\d+(-?[йа])?$/i.test(s) ? `${s} мкр` : s; // «8-й» → «8-й мкр»
 }
 
 /** Район и микрорайон из ответа 2ГИС. Микрорайона нет — жилой комплекс; за городом — посёлок/город. */
@@ -41,7 +42,8 @@ export function areaOfItem(item: any): { district: string; area: string; city: s
 
 const LETTERS: Record<string, string> = { ә: 'а', ғ: 'г', қ: 'к', ң: 'н', ө: 'о', ұ: 'у', ү: 'у', һ: 'х', і: 'и', ё: 'е' };
 const plain = (s: string) => String(s ?? '').toLowerCase().replace(/[әғқңөұүһіё]/g, (c) => LETTERS[c] ?? c);
-const houseKey = (s: string) => plain(s).replace(/(корпус|корп|дом|д\.)/g, '').replace(/[^a-zа-я0-9/]/g, '');
+/** «10/16», «10 к16», «10 корпус 16», «дом 10 блок 16» → «10/16». */
+const houseKey = (s: string) => plain(s).replace(/дом|д\./g, '').replace(/(\d[а-яa-z]?)\s*(?:\/|корпус|корп\.?|блок|строение|стр\.?|к)\s*(?=\d)/g, '$1/').replace(/[^a-zа-я0-9/]/g, '');
 const GENERIC = new Set(['улица', 'проспект', 'микрорайон', 'переулок', 'бульвар', 'шоссе', 'жилой', 'комплекс', 'массив', 'район', 'имени']);
 const words = (s: string) => plain(s).split(/[^a-zа-я0-9]+/).filter((w) => w.length >= 4 && !GENERIC.has(w));
 
@@ -52,11 +54,25 @@ export function sameAddress(item: any, a: { city: string; street: string; house:
   const comps: any[] = Array.isArray(item?.address?.components) ? item.address.components : [];
   const label = String(item?.address_name ?? '');
   const house = comps.find((c) => c?.number)?.number ?? label.slice(label.lastIndexOf(',') + 1);
-  if (!houseKey(a.house) || houseKey(house) !== houseKey(a.house)) return false;
-  const found = plain([...comps.map((c) => c?.street ?? ''), label, item?.name ?? '', admOf(item, 'living_area')].join(' '));
-  const want = words(a.street);
-  // Улицы из коротких слов и цифр («8 мкр», «Абая») проверяем целиком.
-  return want.length ? want.some((w) => found.includes(w)) : found.includes(plain(a.street).replace(/[^a-zа-я0-9]+/g, ' ').trim().split(' ')[0]);
+  const want = houseKey(a.house), got = houseKey(house);
+  // «247», а в 2ГИС только «247а» и «247 блок 1» — это тот же участок, для района и карты точности хватает.
+  if (!want || (got !== want && !(/^\d+$/.test(want) && new RegExp(`^${want}(?!\\d)`).test(got)))) return false;
+  const streets = comps.map((c) => c?.street).filter(Boolean).join(' ') || label.slice(0, Math.max(0, label.lastIndexOf(',')));
+  const found = plain([streets, admOf(item, 'living_area')].join(' '));
+  // «Орбита-3» и «Орбита-4» — разные места: числа в названии обязаны совпасть.
+  const nums = (t: string): string[] => t.match(/\d+/g) ?? [];
+  if (nums(a.street).some((n) => !nums(found).includes(n))) return false;
+  const w = words(a.street);
+  if (w.length) return w.some((x) => found.includes(x));
+  // Короткие названия («Абая», «8 мкр»): хватает букв или числа, которое уже совпало.
+  const short = plain(a.street).split(/[^a-zа-я]+/).filter((x) => x.length >= 3 && !['ул', 'мкр', 'пр', 'просп'].includes(x));
+  return short.length ? short.some((x) => found.includes(x)) : nums(a.street).length > 0;
+}
+
+/** Дом вписан в улицу («Жунисова 10/16», а в поле «дом» — квартира) → разделяем. */
+export function splitStreet(street: string): { street: string; house: string } | null {
+  const m = /^(.*[A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі].*?)[\s,]+(?:дом\s*|д\.\s*)?(\d+[а-яa-z]?(?:\s*(?:\/|к)\s*\d+)?)$/i.exec(normalizeAddressQuery(street));
+  return m && words(m[1]).length ? { street: m[1].trim(), house: m[2] } : null;
 }
 
 const point = (item: any): { lat: number; lng: number } | null => {
@@ -74,13 +90,16 @@ export async function findOrderGeo(o: Omit<OrderAddress, 'id'>, fetchImpl: typeo
     const hit = items.map(areaOfItem).find(Boolean);
     if (hit) return { district: hit.district, area: hit.area, lat: o.lat, lng: o.lng };
   }
-  const items = await call('/items/geocode', {
-    q: normalizeAddressQuery(`${o.city}, ${o.street}, ${o.house}`), type: 'building', fields: FIELDS, page_size: '5', locale: 'ru_KZ',
-  }, fetchImpl);
-  if (!items) return null;
-  for (const it of items) {
-    const p = point(it); const a = areaOfItem(it);
-    if (p && a && sameAddress(it, o)) return { district: a.district, area: a.area, ...p };
+  const split = splitStreet(o.street);
+  for (const v of [{ street: o.street, house: o.house }, ...(split ? [split] : [])]) {
+    const items = await call('/items/geocode', {
+      q: normalizeAddressQuery(`${o.city}, ${v.street}, ${v.house}`), type: 'building', fields: FIELDS, page_size: '5', locale: 'ru_KZ',
+    }, fetchImpl);
+    if (!items) return null;
+    for (const it of items) {
+      const p = point(it); const a = areaOfItem(it);
+      if (p && a && sameAddress(it, { city: o.city, ...v })) return { district: a.district, area: a.area, ...p };
+    }
   }
   return 'none';
 }
