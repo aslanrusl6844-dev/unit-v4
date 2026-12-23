@@ -41,6 +41,9 @@ export interface WaybillOrderInput {
   lat?: number | null;
   lng?: number | null;
   items: WaybillOrderItem[];
+  /** Только в пачке по районам: «Наурызбайский район · Alma City» и порядок доставки. */
+  areaLabel?: string;
+  seq?: { n: number; of: number };
 }
 
 function mmToPt(mm: number): number {
@@ -73,21 +76,79 @@ export async function generateWaybillPdf(order: WaybillOrderInput): Promise<Buff
     throw new WaybillAddressError('не заполнен адрес');
   }
 
-  const width = mmToPt(75);
-  const height = mmToPt(120);
-  const margin = 11;
-  const contentWidth = width - margin * 2;
+  const { doc, done } = newStickerDoc();
+  await drawWaybill(doc, order);
+  doc.end();
+  return done;
+}
 
-  const doc = new PDFDocument({ size: [width, height], margin: 0, autoFirstPage: true, bufferPages: true });
+const PAGE: [number, number] = [mmToPt(75), mmToPt(120)];
+
+function newStickerDoc(): { doc: any; done: Promise<Buffer> } {
+  const doc = new PDFDocument({ size: PAGE, margin: 0, autoFirstPage: true, bufferPages: true });
   doc.registerFont('Body', FONT_REGULAR);
   doc.registerFont('Body-Bold', FONT_BOLD);
-
   const chunks: Buffer[] = [];
   doc.on('data', (c: Buffer) => chunks.push(c));
-  const donePromise = new Promise<Buffer>((resolve, reject) => {
+  const done = new Promise<Buffer>((resolve, reject) => {
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
   });
+  return { doc, done };
+}
+
+/**
+ * Пачка по районам одним файлом: сначала список для курьера, дальше накладные в том же порядке.
+ * Порядок заказов задаёт вызывающий код. Размер страниц — как у обычной накладной (75×120 мм).
+ */
+export async function generateAreaWaybillsPdf(title: string, orders: WaybillOrderInput[]): Promise<Buffer> {
+  const { doc, done } = newStickerDoc();
+  const [width, height] = PAGE;
+  const m = 11;
+  const w = width - m * 2;
+  let y = 0;
+  const head = (first: boolean) => {
+    if (!first) doc.addPage({ size: PAGE, margin: 0 });
+    doc.rect(0, 0, width, 26).fill(COLOR_HEADER_BG);
+    doc.fillColor('#FFFFFF').font('Body-Bold').fontSize(11).text('Список для курьера', m, 7.5, { lineBreak: false });
+    y = 34;
+  };
+  head(true);
+  doc.fillColor(COLOR_TEXT).font('Body-Bold').fontSize(9).text(title, m, y, { width: w });
+  y = doc.y + 2;
+  doc.fillColor(COLOR_LABEL).font('Body').fontSize(7.5).text(`Заказов: ${orders.length}`, m, y, { lineBreak: false });
+  y += 14;
+  let area = '';
+  orders.forEach((o, i) => {
+    const addr = `${o.street}, ${o.house}${o.apartment ? `, кв. ${o.apartment}` : ''}`;
+    doc.font('Body').fontSize(8);
+    const h = doc.heightOfString(addr, { width: w - 32 }) + 13;
+    const newArea = !!o.areaLabel && o.areaLabel !== area;
+    if (y + h + (newArea ? 13 : 0) > height - 8) head(false);
+    if (newArea) {
+      area = o.areaLabel as string;
+      doc.font('Body-Bold').fontSize(7.5).fillColor(COLOR_LABEL).text(area, m, y, { width: w, height: 10, ellipsis: true });
+      y += 13;
+    }
+    doc.font('Body-Bold').fontSize(8.5).fillColor(COLOR_TEXT).text(String(i + 1), m, y, { width: 16, lineBreak: false });
+    doc.font('Body').fontSize(8).text(addr, m + 18, y, { width: w - 32 });
+    const yy = doc.y;
+    doc.fontSize(6.8).fillColor(COLOR_SKU).text(o.number, m + 18, yy, { lineBreak: false });
+    doc.rect(width - m - 9, y + 1, 9, 9).lineWidth(0.8).strokeColor(COLOR_TEXT).stroke();
+    y += h;
+  });
+  for (const o of orders) {
+    doc.addPage({ size: PAGE, margin: 0 });
+    await drawWaybill(doc, o);
+  }
+  doc.end();
+  return done;
+}
+
+async function drawWaybill(doc: any, order: WaybillOrderInput): Promise<void> {
+  const [width] = PAGE;
+  const margin = 11;
+  const contentWidth = width - margin * 2;
 
   function divider(y: number): number {
     doc.moveTo(margin, y).lineTo(width - margin, y).strokeColor(COLOR_DIVIDER).lineWidth(0.75).stroke();
@@ -103,7 +164,7 @@ export async function generateWaybillPdf(order: WaybillOrderInput): Promise<Buff
   const headerHeight = 26;
   doc.rect(0, 0, width, headerHeight).fill(COLOR_HEADER_BG);
   doc.fillColor('#FFFFFF').font('Body-Bold').fontSize(14).text('MY MARKET', margin, headerHeight / 2 - 6.5, { lineBreak: false });
-  doc.font('Body').fontSize(8.5).text('накладная', 0, headerHeight / 2 - 4, { width: width - margin, align: 'right', lineBreak: false });
+  doc.font('Body').fontSize(8.5).text(order.seq ? `доставка ${order.seq.n} из ${order.seq.of}` : 'накладная', 0, headerHeight / 2 - 4, { width: width - margin, align: 'right', lineBreak: false });
 
   let y = headerHeight + 10;
 
@@ -140,8 +201,10 @@ export async function generateWaybillPdf(order: WaybillOrderInput): Promise<Buff
   y = divider(y);
 
   // --- ОТКУДА ---
-  y = sectionLabel('Откуда', y);
-  doc.font('Body').fontSize(9).fillColor(COLOR_TEXT).text(`${WAREHOUSE_CITY}, склад My Market`, margin, y, { width: contentWidth, lineBreak: false });
+  // В пачке по районам вместо склада (он всегда один) печатается район — курьер раскладывает по нему коробки.
+  y = sectionLabel(order.areaLabel ? 'Район' : 'Откуда', y);
+  if (order.areaLabel) doc.font('Body-Bold').fontSize(8.5).fillColor(COLOR_TEXT).text(order.areaLabel, margin, y, { width: contentWidth, height: 11, ellipsis: true });
+  else doc.font('Body').fontSize(9).fillColor(COLOR_TEXT).text(`${WAREHOUSE_CITY}, склад My Market`, margin, y, { width: contentWidth, lineBreak: false });
   y += 13;
 
   y = divider(y);
@@ -199,7 +262,4 @@ export async function generateWaybillPdf(order: WaybillOrderInput): Promise<Buff
     doc.font('Body').fontSize(7.5).fillColor(COLOR_SKU).text(item.sku, margin, y, { lineBreak: false });
     y = doc.y + 6;
   });
-
-  doc.end();
-  return donePromise;
 }

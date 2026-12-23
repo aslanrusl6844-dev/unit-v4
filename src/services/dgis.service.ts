@@ -79,7 +79,7 @@ function remember(k: string, value: GeoPlace[]) {
   cache.set(k, { at: Date.now(), value });
 }
 
-async function call(path: string, params: Record<string, string>, fetchImpl: typeof fetch): Promise<any[] | null> {
+export async function call(path: string, params: Record<string, string>, fetchImpl: typeof fetch): Promise<any[] | null> {
   const key = dgisKey();
   if (!key) return null;
   const url = new URL(BASE + path);

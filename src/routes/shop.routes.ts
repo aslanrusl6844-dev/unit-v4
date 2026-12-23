@@ -29,7 +29,8 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { deliveryFeeFor, deliveryFeeOfOrder } from '../config/shopDelivery';
 import { fiscalizeOrder, ofdReceiptUrl, rekassaAuto } from '../services/rekassa.service';
 import { catalogDictionary } from '../services/productI18n.service';
-import { ALMATY, dgisEnabled, mapPageHtml, reverseGeocode, suggestAddress, yardMapPageHtml } from '../services/dgis.service';
+import { ALMATY, dgisEnabled, dgisRouteUrl, mapPageHtml, reverseGeocode, suggestAddress, yardMapPageHtml } from '../services/dgis.service';
+import { areaKey, circlesFor, fillOrderGeo, resolveOrderGeo } from '../services/courierAreas.service';
 import { MANAGER_NAME, QUESTION_MAX, QUESTION_MIN, QUESTIONS_PER_HOUR, answerQuestionInBackground, questionToDto } from '../services/productQuestions.service';
 import {
   applyWowToItems, activeWowPercent, getWowSettings, getCurrentMembership, membershipSavings, effectiveStatus, wowPriceOf, pushToCustomer,
@@ -1188,6 +1189,9 @@ shopRouter.post('/orders', async (req, res) => {
       },
     });
 
+    // Район доставки по 2ГИС — в фоне: покупатель не ждёт, сбой 2ГИС заказу не мешает (доопределится позже).
+    if (!testOrder) void resolveOrderGeo(order);
+
     // Telegram — одно сообщение на заказ. На Vercel serverless-лямбда может
     // усыпляться сразу после res.json(), и фоновый (не await) вызов просто не
     // успевает уйти — sendPhoto обрывается на середине. Поэтому ЖДЁМ здесь,
@@ -2068,7 +2072,9 @@ shopRouter.post('/courier/scan', async (req, res) => {
     }
 
     await prisma.shopOrder.update({ where: { id: order.id }, data: { status: 'picked', courierId: courier.id } });
-    res.json({ ok: true, status: 'picked', orderNumber: order.number });
+    // Район для плашки сканера: «✓ Alma City · Наурызбайский район». Не определился быстро — просто без него.
+    const [geo] = await fillOrderGeo([order], 1, 4000).catch(() => [order]);
+    res.json({ ok: true, status: 'picked', orderNumber: order.number, district: geo.district ?? '', area: geo.area ?? '' });
   } catch (err: any) {
     logger.error({ err }, '[Shop API] Ошибка сканирования заказа курьером');
     res.status(500).json({ error: 'Не удалось забрать заказ', details: String(err?.message ?? err) });
@@ -2538,18 +2544,43 @@ shopRouter.get('/courier/my-orders', async (req, res) => {
       orderBy: { createdAt: 'desc' },
     });
 
-    res.json(orders.map((o: { number: string; status: string; pickupCode: string | null; items: string }) => {
+    // Адреса покупателей — только самому курьеру: нужен токен входа именно с его номера.
+    // Без токена (старая версия приложения) ответ прежний, без адресов.
+    const own = (await customerFromToken(req.header('authorization')).catch(() => null)) === normalizedPhone;
+    const active = orders.filter((o) => o.status === 'picked' || o.status === 'in_transit');
+    if (own) await fillOrderGeo(active, 40, 5000);
+    const circles = own ? await circlesFor(active).catch(() => new Map()) : new Map();
+
+    res.json(orders.map((o) => {
       let items: Array<{ sku: string; name: string }> = [];
       try {
         items = (JSON.parse(o.items) as Array<{ sku: string; name: string }>).map((i) => ({ sku: i.sku, name: i.name }));
       } catch {
         items = [];
       }
-      return {
+      const base = {
         number: o.number,
         status: o.status,
         items,
         canDeliver: (o.status === 'picked' || o.status === 'in_transit') && !!o.pickupCode,
+      };
+      if (!own) return base;
+      const place = { city: o.city, district: o.district ?? '', area: o.area ?? '' };
+      // У выданных заказов адрес курьеру больше не нужен — только район для вкладки «Доставлено».
+      if (!active.includes(o)) return { ...base, ...place };
+      const c = circles.get(areaKey(o.city, o.district ?? '', o.area ?? ''));
+      const lat = o.geoLat ?? o.lat; const lng = o.geoLng ?? o.lng;
+      return {
+        ...base,
+        ...place,
+        address: `${o.street}, ${o.house}`,
+        addressDetails: [o.apartment && `кв. ${o.apartment}`, o.entrance && `подъезд ${o.entrance}`, o.floor && `этаж ${o.floor}`, o.intercom && `домофон ${o.intercom}`].filter(Boolean).join(', '),
+        lat: lat ?? null,
+        lng: lng ?? null,
+        routeUrl: dgisRouteUrl({ lat, lng, city: o.city, street: o.street, house: o.house }),
+        areaLat: c?.lat ?? null,
+        areaLng: c?.lng ?? null,
+        areaRadius: c?.radius ?? null,
       };
     }));
   } catch (err: any) {
