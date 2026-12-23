@@ -32,7 +32,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // Защита админки ДО всего остального: блоки /api/settings/* ниже
     // обрабатываются в обход Express, и его middleware их не видит. Публичные
     // пути (health, /api/shop/*, фид Kaspi) эта проверка пропускает.
-    if (!guardNodeRequest(req, res)) return;
+    if (!(await guardNodeRequest(req, res))) return;
 
     const url = req.url || '';
 

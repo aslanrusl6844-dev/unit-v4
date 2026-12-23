@@ -1,7 +1,6 @@
 // test update 23.08
 // update 23.08-2
 import { refreshServiceKeys } from './services/serviceKeys';
-import { envHandoffHandler } from './ops/envHandoff';
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
@@ -42,7 +41,8 @@ import { categoriesRouter } from './routes/categories.routes';
 import { yardAdminRouter } from './routes/yardAdmin.routes';
 import { pushAdminRouter } from './routes/pushAdmin.routes';
 import { wholesalersRouter } from './routes/wholesalers.routes';
-import { adminAuthMiddleware } from './middleware/adminAuth';
+import { adminAuthMiddleware, isPublicApiPath, normalizeRequestPath } from './middleware/adminAuth';
+import { adminSecurityRouter } from './routes/adminSecurity.routes';
 
 /**
  * Собранное Express-приложение без вызова .listen(). Используется двумя
@@ -55,6 +55,14 @@ import { adminAuthMiddleware } from './middleware/adminAuth';
  * в vercel.json), не доходя до этой функции, так быстрее и бесплатно.
  */
 const app = express();
+app.disable('x-powered-by');
+// Админку нельзя открыть внутри чужой страницы, а браузер не «угадывает» тип файла.
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
 
 app.use(cors());
 // Защита административных API (Basic, ADMIN_USER / ADMIN_PASSWORD). Стоит ДО
@@ -141,9 +149,6 @@ app.use((req, res, next) => {
 // Ключи сервисов из базы (Настройки → Ключи сервисов) подставляются в process.env, не чаще раза в минуту.
 app.use((_req, _res, next) => { refreshServiceKeys().finally(() => next()); });
 
-// Временная зашифрованная передача настроек на сервер PS.kz (см. src/ops/envHandoff.ts).
-app.get('/api/ops/env-handoff', envHandoffHandler);
-
 app.get('/api/health', (_req, res) => res.json({
   ok: true,
   time: new Date().toISOString(),
@@ -181,6 +186,7 @@ app.use('/api/kaspi', priceFeedRouter);
 app.use('/api/reviews', reviewsRouter);
 app.use('/api/margin-calculator', marginCalculatorRouter);
 app.use('/api/settings', settingsRouter);
+app.use('/api/admin-security', adminSecurityRouter); // второй шаг входа, ключ от копий базы
 app.use('/api/ozon-transfer', ozonTransferRouter);
 app.use('/api/ozon-cabinets', ozonCabinetsRouter); // кабинеты Ozon шторкой в «My Market ⌄»
 app.use('/api/staff', staffRouter); // телефонная админка сотрудников — вход по токену сотрудника
@@ -236,12 +242,14 @@ app.get('*', (req, res, next) => {
 // ответе (details), а не спрятан за общим "Внутренняя ошибка сервера".
 // Раньше это маскировало настоящую причину (например, PayloadTooLargeError
 // от слишком большого тела запроса) — теперь видно, что произошло на самом деле.
-app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+app.use((err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
   logger.error({ err }, 'Необработанная ошибка');
+  // Наружу (приложение покупателя, вебхуки) внутренние подробности не отдаём — только в админку.
+  const hide = isPublicApiPath(normalizeRequestPath(req.originalUrl) ?? '');
   const isPayloadTooLarge = err?.type === 'entity.too.large' || err?.status === 413;
   res.status(isPayloadTooLarge ? 413 : 500).json({
     error: isPayloadTooLarge ? 'Файл слишком большой для тела запроса' : 'Внутренняя ошибка сервера',
-    details: String(err?.message ?? err),
+    ...(hide ? {} : { details: String(err?.message ?? err) }),
   });
 });
 

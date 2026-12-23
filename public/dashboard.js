@@ -7688,6 +7688,7 @@ async function loadTaxSettings() {
 }
 
 async function loadSettingsPage() {
+  if (window.loadSecurity) window.loadSecurity().catch(() => {});
   loadServiceKeys().catch(() => {});
   wireKaspiStoreFormOnce();
   wireOzonStoreFormOnce();
