@@ -13,7 +13,9 @@ import { importOzonToMyMarket } from '../services/ozonToMyMarket.service';
 import { getWowSettings, membershipSavings, effectiveStatus, addOneMonth, wowPriceOf, normalizeWowPercent, pushToCustomer, WOW_MIN_PERCENT, WOW_MAX_PERCENT } from '../services/wow.service';
 import { getSearchAnalytics, getConversionAnalytics, getSeasonalityAnalytics } from '../services/shopAnalytics.service';
 import { getGeoAnalytics } from '../services/shopGeo.service';
-import { generateWaybillPdf, WaybillOrderItem } from '../services/waybill.service';
+import { generateAreaWaybillsPdf, generateWaybillPdf, WaybillOrderItem } from '../services/waybill.service';
+import { areaKey, areaLabel, circlesFor, fillOrderGeo, resolveOrderGeo, routeOrder } from '../services/courierAreas.service';
+import { dgisEnabled, dgisKey } from '../services/dgis.service';
 import { KZ_CITY_WHITELIST, normalizeKzCity } from '../services/shopAnalytics.service';
 import { maybeGenerateShopArticle } from '../services/shopArticle';
 import { isValidShopCategory, normalizeShopCategory, SHOP_CATEGORIES } from '../config/shopCategories';
@@ -775,6 +777,84 @@ shopAdminRouter.get('/orders/waybills-zip-by-city', async (req, res) => {
   } catch (err: any) {
     logger.error({ err }, '[Shop Admin] GET /orders/waybills-zip-by-city упал');
     res.status(500).json({ error: 'Не удалось собрать накладные города', details: String(err?.message ?? err) });
+  }
+});
+
+/**
+ * «Накладные по районам»: оплаченные заказы (не в архиве) с районом и микрорайоном по 2ГИС,
+ * сразу в порядке доставки. У кого района ещё нет — определяем здесь же.
+ */
+shopAdminRouter.get('/orders/waybills-areas', async (_req, res) => {
+  try {
+    const rows = await prisma.shopOrder.findMany({ where: { status: 'paid', archived: false }, orderBy: { createdAt: 'desc' }, take: 500 });
+    await fillOrderGeo(rows, 60, 8000);
+    const circles = await circlesFor(rows);
+    const orders = routeOrder(rows).map((o) => {
+      let items = '';
+      try { items = (JSON.parse(o.items) as Array<{ name: string; quantity: number }>).map((i) => `${i.name}, ${i.quantity} шт`).join('; '); } catch { /* битые позиции — просто без товара */ }
+      return {
+        id: o.id, number: o.number, city: normalizeKzCity(o.city) ?? o.city, street: o.street, house: o.house, apartment: o.apartment,
+        district: o.district, area: o.area, geoStatus: o.geoStatus, lat: o.geoLat, lng: o.geoLng, items, downloaded: o.waybillDownloaded,
+        circle: circles.get(areaKey(o.city, o.district ?? '', o.area ?? '')) ?? null,
+      };
+    });
+    res.json({ dgis: dgisEnabled(), mapKey: dgisKey(), orders });
+  } catch (err: any) {
+    logger.error({ err }, '[Shop Admin] GET /orders/waybills-areas упал');
+    res.status(500).json({ error: 'Не удалось разложить заказы по районам', details: String(err?.message ?? err) });
+  }
+});
+
+const areaPdfSchema = z.object({ ids: z.array(z.string().min(1)).min(1).max(100), title: z.string().trim().max(200).optional() });
+
+/** Накладные выбранных заказов одним PDF в порядке доставки, первым — список для курьера. */
+shopAdminRouter.post('/orders/waybills-areas-pdf', async (req, res) => {
+  const parsed = areaPdfSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Выберите от 1 до 100 заказов' });
+  try {
+    const rows = await prisma.shopOrder.findMany({ where: { id: { in: parsed.data.ids }, status: 'paid', archived: false } });
+    // Без адреса накладную не напечатать — такой заказ пропускаем и флаг «скачан» не ставим.
+    const ready = routeOrder(rows.filter((o) => o.city?.trim() && o.street?.trim() && o.house?.trim()));
+    if (!ready.length) return res.status(404).json({ error: 'Нет оплаченных заказов для печати. Обновите список' });
+    const pdf = await generateAreaWaybillsPdf(parsed.data.title || 'Накладные', ready.map((o, i) => {
+      let items: WaybillOrderItem[] = [];
+      try { items = (JSON.parse(o.items) as WaybillOrderItem[]).map((x) => ({ sku: x.sku, name: x.name, quantity: x.quantity })); } catch { items = []; }
+      return {
+        number: o.number, customerName: o.customerName, phone: o.phone, city: o.city, street: o.street, house: o.house,
+        apartment: o.apartment, entrance: o.entrance, floor: o.floor, intercom: o.intercom,
+        lat: o.geoLat ?? o.lat, lng: o.geoLng ?? o.lng, items, areaLabel: areaLabel(o), seq: { n: i + 1, of: ready.length },
+      };
+    }));
+    await prisma.shopOrder.updateMany({ where: { id: { in: ready.map((o) => o.id) } }, data: { waybillDownloaded: true } });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'attachment; filename="waybills.pdf"');
+    res.setHeader('X-Waybills-Included', String(ready.length));
+    res.send(pdf);
+  } catch (err: any) {
+    logger.error({ err }, '[Shop Admin] POST /orders/waybills-areas-pdf упал');
+    res.status(500).json({ error: 'Не удалось собрать накладные', details: String(err?.message ?? err) });
+  }
+});
+
+const orderAddressSchema = z.object({ street: z.string().trim().min(1).max(120), house: z.string().trim().min(1).max(20) });
+
+/** «Уточнить адрес»: правка улицы и дома, если 2ГИС не нашёл адрес. Точка и район определяются заново. */
+shopAdminRouter.post('/orders/:id/address', async (req, res) => {
+  const parsed = orderAddressSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Укажите улицу и дом' });
+  try {
+    const order = await prisma.shopOrder.findUnique({ where: { id: req.params.id } });
+    if (!order) return res.status(404).json({ error: 'Заказ не найден' });
+    if (!['paid', 'picked', 'in_transit'].includes(order.status)) return res.status(409).json({ error: 'Адрес можно менять только до выдачи заказа' });
+    const upd = await prisma.shopOrder.update({
+      where: { id: order.id },
+      data: { ...parsed.data, lat: null, lng: null, geoLat: null, geoLng: null, geoStatus: null, district: null, area: null },
+    });
+    const g = await resolveOrderGeo(upd);
+    res.json({ ok: true, found: !!g && g !== 'none', district: g && g !== 'none' ? g.district : null, area: g && g !== 'none' ? g.area : null });
+  } catch (err: any) {
+    logger.error({ err }, '[Shop Admin] POST /orders/:id/address упал');
+    res.status(500).json({ error: 'Не удалось сохранить адрес', details: String(err?.message ?? err) });
   }
 });
 

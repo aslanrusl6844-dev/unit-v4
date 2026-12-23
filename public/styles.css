@@ -761,3 +761,44 @@ body.mm-shell #mymarketOrderStatusTabs { display: none; }
 /* Заказы: фильтры и «ждёт N ч» */
 .ozofilters { display: flex; gap: 16px; flex-wrap: wrap; margin: 10px 0 4px; }
 .ozage { display: inline-block; margin-top: 4px; font-size: 11.5px; border-radius: 8px; padding: 1px 7px; font-weight: 600; }
+
+/* ---- Накладные по районам ---- */
+.mmar { position: fixed; inset: 0; z-index: 2000; background: #FFFFFF; overflow-y: auto; color: #070707; }
+.mmar[hidden] { display: none !important; }
+.mmar__in { max-width: 1240px; margin: 0 auto; padding: 18px 20px 24px; }
+.mmar__row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.mmar__row h1 { font-size: 23px; margin: 0; flex: 1; }
+.mmar__chip { height: 38px; padding: 0 15px; border: 0; border-radius: 10px; background: #F2F4F7; font: inherit; font-weight: 600; color: #070707; cursor: pointer; }
+.mmar__chip.on { background: #070707; color: #FFFFFF; }
+.mmar__chip i { font-style: normal; opacity: .65; margin-left: 5px; }
+.mmar__seg { display: inline-flex; background: #F2F4F7; border-radius: 10px; padding: 3px; margin-left: auto; }
+.mmar__seg button { height: 32px; padding: 0 13px; border: 0; border-radius: 8px; background: none; font: inherit; font-weight: 600; color: #5B6878; cursor: pointer; }
+.mmar__seg .on { background: #FFFFFF; color: #070707; box-shadow: 0 1px 3px #0002; }
+.mmar__grid { display: grid; grid-template-columns: minmax(0, 430px) minmax(0, 1fr); gap: 18px; margin: 16px 0; align-items: start; }
+.mmar__g { display: flex; gap: 12px; align-items: center; border: 1px solid #E8EBEF; border-radius: 16px; padding: 12px 14px; margin-bottom: 10px; cursor: pointer; }
+.mmar__g:hover { border-color: #C9D2DE; }
+.mmar__g.on { border-color: #005BFF; background: #F6F9FF; }
+.mmar__g input[type=checkbox] { width: 20px; height: 20px; accent-color: #005BFF; flex: none; margin: 0; }
+.mmar__g > div { flex: 1; min-width: 0; }
+.mmar__g b { font-size: 15px; }
+.mmar__g small, .mmar__bar small, .mmar__o small { display: block; color: #5B6878; font-size: 12.5px; }
+.mmar__dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.mmar__n { font-size: 20px; font-weight: 700; }
+.mmar__bad { border: 1px dashed #E0B44C; background: #FFFBF0; border-radius: 16px; padding: 12px 14px; }
+.mmar__fix { display: flex; gap: 6px; margin: 6px 0 10px; }
+.mmar__fix input { min-width: 0; height: 36px; border: 1px solid #E8EBEF; border-radius: 9px; padding: 0 10px; font: inherit; background: #FFFFFF; color: #070707; }
+.mmar__map { height: 460px; border-radius: 16px; overflow: hidden; border: 1px solid #E8EBEF; background: #EEF1EA; }
+.mmar__bar { position: sticky; bottom: 0; background: #FFFFFF; border: 1px solid #E8EBEF; border-radius: 16px; box-shadow: 0 -4px 20px #0000000f; padding: 12px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; z-index: 5; }
+.mmar__bar [data-ar-pdf] { background: #005BFF; border-color: #005BFF; color: #FFFFFF; height: 44px; padding: 0 20px; border-radius: 12px; font-weight: 600; }
+.mmar__bar [data-ar-pdf]:disabled { background: #C9D2DE; border-color: #C9D2DE; }
+.mmar__bar > div { flex: 1; min-width: 190px; }
+.mmar__o { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 10px; padding: 10px 0; border-top: 1px solid #E8EBEF; align-items: center; }
+.mmar__k { width: 28px; height: 28px; border-radius: 50%; color: #FFFFFF; font-weight: 700; font-size: 13px; display: grid; place-items: center; }
+@media (max-width: 860px) {
+  .mmar__in { padding: 14px 14px 20px; }
+  .mmar__grid { grid-template-columns: minmax(0, 1fr); }
+  .mmar__map { height: 280px; order: -1; }
+  .mmar__seg { margin-left: 0; }
+  .mmar__bar > div { flex-basis: 100%; }
+  .mmar__bar .btn { flex: 1; }
+}

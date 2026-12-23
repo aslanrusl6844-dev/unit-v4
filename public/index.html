@@ -1078,7 +1078,10 @@
                 <button class="btn btn--ghost" id="mmOrdersArriveBtn" disabled title="Машина приехала в город: клиенту придёт уведомление, дальше заказ везёт местный курьер">📍 Машина прибыла</button>
                 <button class="btn btn--ghost" id="mmOrdersBulkDeleteBtn" disabled style="color:var(--loss)">Удалить</button>
               </div>
-              <button class="btn btn--ghost" id="mmDownloadWaybillsZipBtn">📦 Скачать накладные ZIP</button>
+              <div class="inline-form" style="gap:8px">
+                <button class="btn" id="mmAreasBtn">📍 Накладные по районам</button>
+                <button class="btn btn--ghost" id="mmDownloadWaybillsZipBtn">📦 Скачать накладные ZIP</button>
+              </div>
             </div>
             <div id="mmWaybillsZipStatus" style="margin:6px 0"></div>
 
@@ -2121,6 +2124,7 @@
 <script src="/ozonCabinet.js"></script>
 <script src="/sections.js"></script>
 <script src="/sections2.js"></script>
+<script src="/areas.js"></script>
 <script src="/waChat.js"></script>
 <script src="/shell.js"></script>
 </body>

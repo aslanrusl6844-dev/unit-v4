@@ -486,6 +486,15 @@ model ShopOrder {
   // попадают в СЛЕДУЮЩУЮ пачку отдельно, старые повторно не подмешиваются.
   waybillDownloaded Boolean @default(false)
 
+  // Район и микрорайон доставки по 2ГИС (см. courierAreas.service). geoLat/geoLng — точка дома:
+  // выбранная покупателем или найденная по тексту адреса. geoStatus: null — ещё не определяли,
+  // ok — нашли, none — адрес не найден («уточнить адрес»).
+  district  String?
+  area      String?
+  geoLat    Float?
+  geoLng    Float?
+  geoStatus String?
+
   // Подписка «Вау»: сколько скидки по подписке в заказе (уже вычтено из total и из цен позиций)
   // и по какой подписке. 0 / null — заказ без скидки «Вау».
   wowDiscount       Float   @default(0)
@@ -496,6 +505,15 @@ model ShopOrder {
   @@index([archived])
   @@index([membershipId])
   @@index([creatorId, createdAt])
+}
+
+// Круг микрорайона на карте курьера: центр и радиус из границ 2ГИС (запрашиваем один раз).
+model ShopGeoArea {
+  key       String   @id // «алматы|наурызбайский район|alma city»
+  lat       Float?
+  lng       Float?
+  radius    Int? // метры; null — 2ГИС границ не знает
+  updatedAt DateTime @updatedAt
 }
 
 // Курьер My Market — работает только через API приложения (x-app-key),
