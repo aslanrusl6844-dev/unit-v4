@@ -2549,7 +2549,10 @@ shopRouter.get('/courier/my-orders', async (req, res) => {
     const own = (await customerFromToken(req.header('authorization')).catch(() => null)) === normalizedPhone;
     const active = orders.filter((o) => o.status === 'picked' || o.status === 'in_transit');
     if (own) await fillOrderGeo(active, 40, 5000);
-    const circles = own ? await circlesFor(active).catch(() => new Map()) : new Map();
+    // «Доставлено» считаем за сегодня по Алматы (UTC+5).
+    const dayStart = Math.floor((Date.now() + 5 * 3600_000) / 86400_000) * 86400_000 - 5 * 3600_000;
+    const today = orders.filter((o) => o.status === 'delivered' && !!o.deliveredAt && new Date(o.deliveredAt).getTime() >= dayStart);
+    const circles = own ? await circlesFor([...active, ...today]).catch(() => new Map()) : new Map();
 
     res.json(orders.map((o) => {
       let items: Array<{ sku: string; name: string }> = [];
@@ -2567,8 +2570,9 @@ shopRouter.get('/courier/my-orders', async (req, res) => {
       if (!own) return base;
       const place = { city: o.city, district: o.district ?? '', area: o.area ?? '' };
       // У выданных заказов адрес курьеру больше не нужен — только район для вкладки «Доставлено».
-      if (!active.includes(o)) return { ...base, ...place };
       const c = circles.get(areaKey(o.city, o.district ?? '', o.area ?? ''));
+      const circle = { areaLat: c?.lat ?? null, areaLng: c?.lng ?? null, areaRadius: c?.radius ?? null };
+      if (!active.includes(o)) return { ...base, ...place, ...(today.includes(o) ? { ...circle, deliveredToday: true } : {}) };
       const lat = o.geoLat ?? o.lat; const lng = o.geoLng ?? o.lng;
       return {
         ...base,
@@ -2578,9 +2582,7 @@ shopRouter.get('/courier/my-orders', async (req, res) => {
         lat: lat ?? null,
         lng: lng ?? null,
         routeUrl: dgisRouteUrl({ lat, lng, city: o.city, street: o.street, house: o.house }),
-        areaLat: c?.lat ?? null,
-        areaLng: c?.lng ?? null,
-        areaRadius: c?.radius ?? null,
+        ...circle,
       };
     }));
   } catch (err: any) {

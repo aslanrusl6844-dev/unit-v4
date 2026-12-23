@@ -118,7 +118,7 @@ test('круг из границ 2ГИС', () => {
 });
 
 test('курьер: адрес, район и круг — только с токеном его номера; у выданных адреса нет', async () => {
-  orders = [mk(1, {}), mk(2, { street: 'возле школы', house: 'синие ворота' }), mk(3, { status: 'delivered', geoStatus: 'ok', district: 'Наурызбайский район', area: 'Шугыла' })];
+  orders = [mk(1, {}), mk(2, { street: 'возле школы', house: 'синие ворота' }), mk(3, { status: 'delivered', deliveredAt: new Date(), geoLat: 43.2125, geoLng: 76.7949, geoStatus: 'ok', district: 'Наурызбайский район', area: 'Шугыла' })];
   dgis = (u) => (u.pathname.endsWith('/items')
     ? [{ type: 'adm_div', subtype: 'living_area', name: 'микрорайон Шугыла', geometry: { hover: 'POLYGON((76.79 43.21,76.80 43.21,76.80 43.22,76.79 43.22,76.79 43.21))' } }]
     : /Абая/.test(u.searchParams.get('q') ?? '') ? [bld('улица Абая', '1', 43.2126, 76.7948, [...NAUR, ['living_area', 'Шугыла м-н']])] : []);
@@ -138,7 +138,9 @@ test('курьер: адрес, район и круг — только с то�
   assert.equal(o2.lat, null);
   assert.equal(orders[1].geoStatus, 'none');
   assert.equal(o3.area, 'Шугыла');
-  assert.ok(!('address' in o3));
+  assert.ok(!('address' in o3) && !('lat' in o3));
+  assert.equal(o3.deliveredToday, true);
+  assert.ok(o3.areaRadius > 400);
   const n = calls;
   await mine(TOKEN);
   assert.equal(calls, n, 'повторно в 2ГИС не ходим');
