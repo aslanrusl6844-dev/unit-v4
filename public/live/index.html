@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Живой товар</title>
+<style>
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}html,body{height:100%;overflow:hidden;background:#cfc9bf;overscroll-behavior:none}
+body{font:600 15px/1.35 Inter,Roboto,system-ui,sans-serif;color:#fff;user-select:none;-webkit-user-select:none;--t:0px;--b:0px}body.flat{background:#0b0c0f}
+button,input{font:inherit;color:inherit;border:0;background:none}button{cursor:pointer}[hidden]{display:none!important}
+#box{position:fixed;inset:0;overflow:hidden}#box canvas{display:block;touch-action:none;outline-offset:-3px}body:not(.flat) #box canvas{width:100%;height:100%}body.inline #box canvas{touch-action:pan-y}
+.g{background:rgba(28,29,35,.78);border-radius:24px}
+#top{position:fixed;left:12px;right:12px;top:calc(10px + var(--t));display:flex;gap:8px;align-items:flex-start;pointer-events:none}#top>*{pointer-events:auto}
+#lab{font-size:12px;padding:5px 10px;border-radius:10px;pointer-events:none}#nm{flex:1;text-align:center;font-weight:700;padding-top:10px;text-shadow:0 1px 5px rgba(0,0,0,.7);pointer-events:none}#zz{min-width:52px;height:44px}
+#bot{position:fixed;left:0;right:0;bottom:calc(10px + var(--b));display:flex;flex-direction:column;gap:8px;pointer-events:none}#bot>*{pointer-events:auto}
+.row{display:flex;gap:8px;padding:0 12px;overflow-x:auto;scrollbar-width:none}.row::-webkit-scrollbar{display:none}.row.c{justify-content:center}
+.row button{flex:none;height:46px;padding:0 15px;border-radius:23px;background:rgba(28,29,35,.8);white-space:nowrap;font-size:14.5px;display:flex;align-items:center;gap:8px}.row button.on{background:#fff;color:#16181f}.row button.pw.on{background:#1f9d55;color:#fff}
+.dial{display:flex;align-items:center;flex:1 0 auto;max-width:260px;height:46px}.dial button{height:46px;min-width:44px;padding:0;font-size:23px;background:none;justify-content:center}.dial span,.dial .w{flex:1;text-align:center;font-size:13.5px;white-space:nowrap;padding:0 2px;justify-content:center}
+.dot{width:14px;height:14px;border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.25)}.br{height:46px;display:flex;align-items:center;gap:10px;padding:0 16px;flex:1;max-width:340px}.br input{flex:1;min-width:0;height:44px;accent-color:#ffb74a}
+.sd{position:fixed;top:50%;margin-top:-23px;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.42)}svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#card{margin:0 12px;padding:13px 15px;border-radius:18px;font-weight:500;font-size:14.5px;max-height:34vh;overflow:auto}#card b{display:block;font-size:16px;margin-bottom:3px}
+#sheet{position:fixed;left:0;right:0;bottom:0;background:#fff;color:#16181f;border-radius:24px 24px 0 0;padding:16px 16px calc(16px + var(--b));box-shadow:0 -8px 30px rgba(0,0,0,.25);max-height:78vh;overflow:auto;user-select:text}#sheet h2{font-size:19px;margin-bottom:4px}#sheet p{font-weight:500;color:#525866;font-size:14px}
+.f3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:12px 0}.f3 label{font-size:13px;color:#525866}.f3 input{width:100%;height:48px;border:1.5px solid #cfd3dc;border-radius:13px;padding:0 10px;font-size:18px;font-weight:700;color:#16181f;margin-top:4px;background:#fff}.f3 input:focus{outline:3px solid #a9c8f5;border-color:#2b7fc9}
+.res{border-radius:15px;padding:12px 14px;margin:4px 0 12px;font-weight:500;font-size:14.5px;color:#16181f}.res b{display:block;font-size:17px}.res.y{background:#e5f6ec}.res.y b{color:#13713b}.res.n{background:#fdeceb}.res.n b{color:#b42318}
+.bb{width:100%;height:50px;border-radius:16px;background:#2b7fc9;color:#fff;font-weight:700;margin-top:4px}.bb.s{background:#eef1f6;color:#16181f}
+#hint{position:fixed;left:50%;top:46%;transform:translateX(-50%);padding:9px 16px;border-radius:20px;white-space:nowrap;pointer-events:none;transition:opacity .4s}#hint.off{opacity:0}#cr{font-size:11px;font-weight:500;text-align:center;text-shadow:0 1px 3px #000;padding:0 12px;pointer-events:none!important}
+body.inline #cr{display:none}button:focus-visible,input:focus-visible{outline:3px solid #7db4f5;outline-offset:2px}@media(prefers-reduced-motion:reduce){#hint{transition:none}}
+</style>
+<script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
+</head><body>
+<div id="box"></div>
+<div id="hint" class="g">Загружаю…</div>
+<div id="top"><span id="lab" class="g" hidden></span><span id="nm"></span><button id="zz" class="g" hidden aria-label="Вернуть обычный размер">×1</button><button id="ex" class="g" style="width:46px;height:46px;display:grid;place-items:center" hidden aria-label="На весь экран"><svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-6.500 6.500M10 20H4v-6M4 20l6.500-6.500"/></svg></button></div>
+<button class="sd" id="al" style="left:10px" hidden aria-label="Предыдущий вид"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><button class="sd" id="ar" style="right:10px" hidden aria-label="Следующий вид"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+<div id="bot"><div id="card" class="g" hidden></div><div class="row" id="r1" hidden></div><div class="row" id="r2"></div><div id="cr" hidden></div></div>
+<div id="sheet" role="dialog" aria-label="Подойдёт ли по размеру" hidden></div>
+<script type="module" src="./main.js"></script>
+</body></html>

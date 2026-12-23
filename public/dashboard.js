@@ -3952,6 +3952,7 @@ function switchMyMarketCardTab(tab) {
   if (tab === 'preview') renderMyMarketPreviewCard();
   if (tab === 'variants') renderMyMarketVariantsTab();
   if (tab === 'hanger') mmHangerRender();
+  if (window.liveGoodsTab) window.liveGoodsTab(tab === 'live');
 }
 
 // ---------------------------------------------------------------------
@@ -4427,6 +4428,7 @@ function openMyMarketProductCard(id) {
   myMarketCardDetails = (Array.isArray(p.details) ? p.details : mmxParse(p.details)).filter((u) => typeof u === 'string');
   myMarketCardVideos = Array.isArray(p.videos) ? p.videos.filter((u) => typeof u === 'string') : [];
   mmHangerSet(p.hanger);
+  if (window.liveGoodsSet) window.liveGoodsSet(p.live);
   mmDisplaySet(p.displayMode, p.shelfImage, p.hanger);
   mmSizesSet(p.sizes);
   mmClothesSet(p.gender, p.brand);
@@ -4454,6 +4456,7 @@ function closeMyMarketProductCard() {
   myMarketCardDetails = [];
   myMarketCardVideos = [];
   mmHangerSet(null);
+  if (window.liveGoodsSet) window.liveGoodsSet(null);
   mmDisplaySet(null, null, null);
   mmSizesSet([]);
   mmClothesSet(null, null);
@@ -4824,6 +4827,12 @@ async function saveMyMarketProductCard(e) {
     switchMyMarketCardTab('attrs');
     return;
   }
+  const liveBad = window.liveGoodsProblem && window.liveGoodsProblem();
+  if (liveBad) {
+    document.getElementById('mymarketCardWarning').textContent = '«Оживить товар»: ' + liveBad;
+    switchMyMarketCardTab('live');
+    return;
+  }
   if (shopActive && form.elements.shopPrice.value === '') {
     document.getElementById('mymarketCardWarning').textContent = 'Нельзя включить «В продаже» без цены на витрине — укажи цену.';
     switchMyMarketCardTab('info');
@@ -4849,6 +4858,7 @@ async function saveMyMarketProductCard(e) {
     details: myMarketCardDetails,
     videos: myMarketCardVideos.slice(),
     hanger: mmHangerPayload(),
+    ...(window.liveGoodsPayload ? { live: window.liveGoodsPayload() } : {}),
     displayMode: mmDisplayMode,
     shelfImage: mmDisplayMode === 'shelf' ? (mmHanger.side || null) : null,
     sizes: mmSizesPayload(),

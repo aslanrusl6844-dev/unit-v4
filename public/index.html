@@ -752,7 +752,7 @@
               <button class="link-btn" id="mymarketProductCardClose">✕</button>
             </div>
 
-            <div class="seg" id="mymarketCardTabs">
+            <div class="seg" id="mymarketCardTabs" style="max-width:100%;overflow-x:auto">
               <button class="is-active" data-cardtab="info">Информация</button>
               <button data-cardtab="attrs">Характеристики</button>
               <button data-cardtab="variants">Варианты</button>
@@ -760,6 +760,7 @@
               <button data-cardtab="details">Детали</button>
               <button data-cardtab="media">Медиа</button>
               <button data-cardtab="hanger">Вешалка / Полка и размеры</button>
+              <button data-cardtab="live">✨ Оживить товар</button>
               <button data-cardtab="preview">Превью</button>
             </div>
 
@@ -891,6 +892,9 @@
 
                 <label>Видео URL (отдельное поле)<input type="text" name="videoUrl" placeholder="https://…mp4 или .webm — необязательно" /></label>
               </div>
+
+              <!-- ---- Оживить товар: свет, экран, 3D (public/liveGoods.js) ---- -->
+              <div class="mm-cardtab" data-cardtab-panel="live" hidden><div id="liveGoodsBox"></div></div>
 
               <!-- ---- Вешалка 360° (только одежда) ---- -->
               <div class="mm-cardtab" data-cardtab-panel="hanger" hidden>
@@ -2116,6 +2120,7 @@
 <script>window.__mmStartHash = location.hash; /* для нового вида (shell.js): куда открыть после перезагрузки */</script>
 <script src="/dashboard.js"></script>
 <script src="/geomap.js"></script>
+<script src="/liveGoods.js"></script>
 <script src="/showcases.js"></script>
 <script src="/clothesWorld.js"></script>
 <script src="/beautyShelf.js"></script>
