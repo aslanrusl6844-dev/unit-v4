@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Свежая карта Казахстана: скачать OSM, собрать map.db и дороги, подменить и перезапустить. Старые данные работают до конца.
 set -euo pipefail; umask 022
-R=/opt/mymarket/map; A=$R/app; N=$R/next; B=$A/node_modules/@project-osrm/osrm
+R=/opt/mymarket-map; A=$R/app; N=$R/next; B=$A/node_modules/@project-osrm/osrm
 rm -rf "$N"; mkdir -p "$N" "$R/data"; cd "$N"
 curl -sSfL --retry 3 -m 1800 -o kz.osm.pbf https://download.geofabrik.de/asia/kazakhstan-latest.osm.pbf
 [ "$(stat -c %s kz.osm.pbf)" -gt 100000000 ] || { echo "карта скачалась не полностью"; exit 1; }

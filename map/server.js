@@ -3,8 +3,8 @@ const http = require('http'); const fs = require('fs'); const path = require('pa
 const { createCanvas } = require('@napi-rs/canvas');
 const { open } = require('./data'); const { block, SIZE, BLOCK } = require('./render'); const { planner } = require('./route');
 
-const DB = process.env.MAP_DB || '/opt/mymarket/map/data/map.db'; const ROADS = process.env.MAP_OSRM || '/opt/mymarket/map/data/kz.osrm';
-const CACHE = process.env.MAP_CACHE || '/opt/mymarket/map/cache'; const PORT = Number(process.env.MAP_PORT || 4100);
+const DB = process.env.MAP_DB || '/opt/mymarket-map/data/map.db'; const ROADS = process.env.MAP_OSRM || '/opt/mymarket-map/data/kz.osrm';
+const CACHE = process.env.MAP_CACHE || '/opt/mymarket-map/cache'; const PORT = Number(process.env.MAP_PORT || 4100);
 const LIMIT = Number(process.env.MAP_CACHE_MB || 2500) * 1048576;
 const map = open(DB); const ver = `${Math.floor(fs.statSync(DB).mtimeMs / 1000)}-1`; const root = path.join(CACHE, ver);
 fs.mkdirSync(root, { recursive: true });

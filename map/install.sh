@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Ставит или обновляет службу карты. Запуск от root из папки репозитория: bash map/install.sh
 set -euo pipefail; umask 022
-S=$(cd "$(dirname "$0")" && pwd); R=/opt/mymarket/map; A=$R/app
+S=$(cd "$(dirname "$0")" && pwd); R=/opt/mymarket-map; A=$R/app
 id mmmap >/dev/null 2>&1 || useradd --system --home-dir "$R" --shell /usr/sbin/nologin mmmap
 mkdir -p "$A/fonts" "$R/cache" "$R/data"; chmod 755 "$R"
 cp "$S"/{build.py,data.js,render.js,route.js,server.js,update.sh,package.json,package-lock.json} "$A/"
