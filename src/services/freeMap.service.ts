@@ -46,6 +46,17 @@ export async function freePlace(lat: number, lng: number, fetchImpl: typeof fetc
   return { city: r.city ?? '', district: r.district ?? '', area: short(r.area), house: r.house ?? null };
 }
 
+/** Дом под меткой в виде адреса приложения; дома с номером нет — null. */
+export function freeGeoPlace(p: FreePlace, at: { lat: number; lon: number }) {
+  const h = p.house;
+  const street = h?.street || (p.area ? `мкр. ${p.area}` : '');
+  if (!h?.house || !street) return null;
+  return {
+    title: `${street}, ${h.house}`, subtitle: [p.city, p.district].filter(Boolean).join(', '),
+    city: p.city, street, house: h.house, district: p.district, complex: '', postcode: '', lat: at.lat, lon: at.lon,
+  };
+}
+
 /** Порядок адресов и дорога по отрезкам. null — служба не ответила или вернула не все адреса. */
 export async function freeRoute(start: { lat: number; lng: number }, stops: Array<{ lat: number; lng: number }>, fetchImpl: typeof fetch = fetch): Promise<FreeLeg[] | null> {
   const at = (p: { lat: number; lng: number }) => ({ lat: p.lat, lng: p.lng });

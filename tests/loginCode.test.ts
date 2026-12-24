@@ -8,7 +8,7 @@ import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 
 const APP_KEY = randomBytes(8).toString('hex');
-process.env.DATABASE_URL = 'postgresql://stub:stub@127.0.0.1:1/none';
+process.env.FREE_MAP = '0'; process.env.DATABASE_URL = 'postgresql://stub:stub@127.0.0.1:1/none';
 process.env.SHOP_APP_KEY = APP_KEY;
 process.env.ADMIN_USER = 'admin-test';
 process.env.ADMIN_PASSWORD = randomBytes(12).toString('hex');

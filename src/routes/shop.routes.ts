@@ -33,7 +33,7 @@ import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { deliveryFeeFor, deliveryFeeOfOrder } from '../config/shopDelivery';
 import { fiscalizeOrder, ofdReceiptUrl, rekassaAuto } from '../services/rekassa.service';
 import { catalogDictionary } from '../services/productI18n.service';
-import { freeMapReady, freePlace } from '../services/freeMap.service';
+import { freeGeoPlace, freeMapReady, freePlace } from '../services/freeMap.service';
 import { ALMATY, dgisEnabled, dgisRouteUrl, mapPageHtml, reverseGeocode, suggestAddress, yardMapPageHtml } from '../services/dgis.service';
 import { areaKey, circlesFor, fillOrderGeo, resolveOrderGeo } from '../services/courierAreas.service';
 import { MANAGER_NAME, QUESTION_MAX, QUESTION_MIN, QUESTIONS_PER_HOUR, answerQuestionInBackground, questionToDto } from '../services/productQuestions.service';
@@ -938,9 +938,13 @@ shopRouter.get('/geo/suggest', async (req, res) => {
   res.json({ items });
 });
 shopRouter.get('/geo/reverse', async (req, res) => {
-  if (!dgisEnabled()) return res.status(503).json({ error: '2ГИС не подключён' });
   const p = geoPoint(req.query.lat, req.query.lon);
   if (!p) return res.status(400).json({ error: 'Нужны lat и lon' });
+  // Сначала наша карта; дома с номером она здесь не знает — 2ГИС, пока подключён.
+  const free = await freePlace(p.lat, p.lon);
+  const own = free ? freeGeoPlace(free, p) : null;
+  if (own) return res.json({ place: own });
+  if (!dgisEnabled()) return free ? res.json({ place: null }) : res.status(503).json({ error: '2ГИС не подключён' });
   const place = await reverseGeocode(p.lat, p.lon);
   if (place === null) return res.status(502).json({ error: '2ГИС не ответил' });
   res.json({ place: place ?? null });

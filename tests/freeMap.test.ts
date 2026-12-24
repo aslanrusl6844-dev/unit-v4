@@ -53,3 +53,9 @@ test('порядок адресов: перебор на 6 точках совп
   }
   assert.ok(bad <= 1, `хуже лучшего в ${bad} случаях из 25`);
 });
+test('дом под меткой → адрес приложения; без номера или улицы — null', async () => {
+  const { freeGeoPlace } = await map(); const at = { lat: 43.2, lon: 76.8 };
+  assert.deepEqual(freeGeoPlace({ ...place, area: 'Аксай-4' } as any, at), { title: 'мкр. Аксай-4, 25', subtitle: 'Алматы, Ауэзовский район', city: 'Алматы', street: 'мкр. Аксай-4', house: '25', district: 'Ауэзовский район', complex: '', postcode: '', lat: 43.2, lon: 76.8 });
+  assert.equal(freeGeoPlace({ ...place, house: { ...place.house, house: '' } } as any, at), null); assert.equal(freeGeoPlace({ ...place, house: null } as any, at), null);
+  assert.equal(freeGeoPlace({ ...place, area: 'Шугыла', house: { ...place.house, street: '' } } as any, at)?.street, 'мкр. Шугыла');
+});
