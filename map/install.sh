@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Ставит или обновляет службу карты. Запуск от root из папки репозитория: bash map/install.sh
-set -euo pipefail
+set -euo pipefail; umask 022
 S=$(cd "$(dirname "$0")" && pwd); R=/opt/mymarket/map; A=$R/app
 id mmmap >/dev/null 2>&1 || useradd --system --home-dir "$R" --shell /usr/sbin/nologin mmmap
 mkdir -p "$A/fonts" "$R/cache" "$R/data"; chmod 755 "$R"
@@ -50,5 +50,5 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 U
-chown -R mmmap "$R/cache"; systemctl daemon-reload; systemctl enable -q mymarket-map mymarket-map-update.timer; systemctl start mymarket-map-update.timer
+chmod -R go+rX "$A" "$R/data" "$R/venv"; chown -R mmmap "$R/cache"; systemctl daemon-reload; systemctl enable -q mymarket-map mymarket-map-update.timer; systemctl start mymarket-map-update.timer
 if [ -s "$R/data/map.db" ]; then systemctl restart mymarket-map; else systemctl start mymarket-map-update.service; fi
