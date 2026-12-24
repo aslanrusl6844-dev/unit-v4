@@ -1,3 +1,4 @@
+import { mayCarryOwnOrder } from '../services/ownOrder';
 import { courierFormFromApp, courierFormProblem } from '../services/courierForm';
 import { RESERVED_SLOTS, UNDER_SHOWCASE_SLOT, normalizeTransition, normalizeCaption } from '../config/banners';
 import { attributeItems } from '../services/creatorSales.service';
@@ -2072,7 +2073,7 @@ shopRouter.post('/courier/scan', async (req, res) => {
     if (order.status !== 'paid') {
       return res.status(409).json({ error: `Заказ в статусе "${order.status}" — забрать можно только оплаченный заказ` });
     }
-    if (phonesMatch(courier.phone, order.phone)) {
+    if (phonesMatch(courier.phone, order.phone) && !mayCarryOwnOrder(courier.phone)) {
       return res.status(403).json({ error: 'Нельзя забрать собственный заказ' });
     }
 
@@ -2494,7 +2495,8 @@ shopRouter.post('/courier/deliver', async (req, res) => {
     if (!order) return res.status(404).json({ error: 'Заказ с таким номером не найден' });
 
     if (order.courierId !== courier.id) return res.status(403).json({ error: 'Это не ваш заказ' });
-    if (phonesMatch(courier.phone, order.phone)) return res.status(403).json({ error: 'Нельзя выдать собственный заказ' });
+    const ownOrder = phonesMatch(courier.phone, order.phone);
+    if (ownOrder && !mayCarryOwnOrder(courier.phone)) return res.status(403).json({ error: 'Нельзя выдать собственный заказ' });
 
     if (order.status !== 'picked' && order.status !== 'in_transit') {
       return res.status(409).json({ error: `Заказ в статусе "${order.status}" — выдача недоступна` });
@@ -2522,9 +2524,10 @@ shopRouter.post('/courier/deliver', async (req, res) => {
       prisma.shopOrder.update({ where: { id: order.id }, data: { status: 'delivered', deliveredAt: new Date() } }),
       // Синхронизируем и связанный Order (для отчётности) в тот же статус.
       prisma.order.updateMany({ where: { marketplace: 'APP', externalId: order.number }, data: { status: 'delivered' } }),
-      prisma.courierPayout.create({
+      // Владелец привёз сам себе — платить некому.
+      ...(ownOrder ? [] : [prisma.courierPayout.create({
         data: { orderId: order.id, courierId: courier.id, amount: payoutAmount, status: 'pending' },
-      }),
+      })]),
     ]);
 
     res.json({ ok: true, status: 'delivered' });
