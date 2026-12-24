@@ -13,7 +13,7 @@ CI=/opt/mymarket/ci; ST=/var/lib/mymarket-ci; KEY=/etc/mymarket/github_key
 [ -f /etc/mymarket/app.env ] || { echo "Это не сервер My Market: нет /etc/mymarket/app.env. Ничего не изменил."; exit 1; }
 for c in git curl python3 ssh ssh-keygen flock timeout; do command -v $c >/dev/null || { apt-get install -y -o DPkg::Lock::Timeout=300 git curl python3 openssh-client util-linux coreutils >/dev/null 2>&1; break; }; done
 
-echo "1/3 Ключ сервера…"
+echo "[1/3] KEY / Ключ сервера…"
 mkdir -p $CI $ST/logs; chmod 700 $CI $ST
 [ -s $KEY ] || ssh-keygen -q -t ed25519 -N '' -C mymarket-pskz -f $KEY || { echo "Не удалось создать ключ."; exit 1; }
 # Отпечатки GitHub берём с самого GitHub по https, чтобы не довериться чужому серверу.
@@ -22,7 +22,7 @@ import json, sys
 for k in json.load(sys.stdin)["ssh_keys"]: print("github.com", k); print("[ssh.github.com]:443", k)' > $ST/known_hosts.new && [ -s $ST/known_hosts.new ] || { echo "GitHub не отвечает. Подождите минуту и повторите команду."; exit 1; }
 mv $ST/known_hosts.new $ST/known_hosts
 
-echo "2/3 Задание раз в минуту…"
+echo "[2/3] TIMER / Задание раз в минуту…"
 cat > $CI/agent.sh <<'SH'
 #!/usr/bin/env bash
 # Новая запись в ветке ops/pskz с изменённой папкой ops → выполнить ops/task.sh, отчёт — в ветку ops/log.
@@ -87,7 +87,7 @@ U
 chmod 644 /etc/systemd/system/mymarket-ci.*
 systemctl daemon-reload && systemctl enable -q mymarket-ci.timer && systemctl restart mymarket-ci.timer || { echo "Не удалось включить задание."; exit 1; }
 
-echo "3/3 Связь с GitHub…"
+echo "[3/3] GITHUB / Связь с GitHub…"
 try() { GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -i $KEY -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ST/known_hosts" timeout 60 git ls-remote ssh://git@ssh.github.com:443/$REPO.git refs/heads/ops/pskz >/dev/null 2>&1; }
 if ! try; then
   PUB=$(cat $KEY.pub)
@@ -100,11 +100,11 @@ if ! try; then
   echo "Эта же строка отправлена вам в Telegram от бота My Market."
   echo "Вставьте её здесь: https://github.com/$REPO/settings/keys/new"
   echo "Поставьте галочку «Allow write access» и нажмите «Add key»."
-  echo; echo "Жду, пока вы добавите ключ (до 30 минут)…"
+  echo; echo "WAITING: add the key on GitHub / Жду, пока вы добавите ключ (до 30 минут)…"
   ok=; for _ in $(seq 1 180); do sleep 10; try && { ok=1; break; }; done
   [ -n "$ok" ] || { echo "Ключ пока не добавлен. Ничего страшного: добавьте его, и сервер подхватит сам в течение минуты."; exit 0; }
 fi
 systemctl start --no-block mymarket-ci.service
-echo; echo "ГОТОВО. Сервер связан с GitHub. Окно можно закрыть, напишите в чат «готово»."
+echo; echo "=== DONE / OK ==="; echo "ГОТОВО. Сервер связан с GitHub. Окно можно закрыть, напишите в чат «готово»."
 }
 main "$@"
