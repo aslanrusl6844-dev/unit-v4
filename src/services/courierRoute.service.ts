@@ -1,15 +1,18 @@
 /**
  * Маршрут курьера: в каком порядке объехать адреса и как ехать.
- * Порядок с пробками считает 2ГИС (TSP API), линию по дорогам — Routing API (до 10 точек в запросе).
+ * Сначала считает наша бесплатная карта (freeMap.service, OSRM). Она не ответила — 2ГИС:
+ * порядок с пробками считает 2ГИС (TSP API), линию по дорогам — Routing API (до 10 точек в запросе).
  * 2ГИС не ответил — порядок «от ближнего к ближнему», линия прямая: курьер без маршрута не остаётся.
  */
 import { logger } from '../utils/logger';
 import { dgisKey } from './dgis.service';
 import { meters } from './courierAreas.service';
+import { freeRoute } from './freeMap.service';
 
 export interface Pt { lat: number; lng: number }
 export interface Stop extends Pt { number: string }
 export interface PlanStop { number: string; lat: number; lng: number; distance: number; duration: number; line: Array<[number, number]> }
+/** source: '2gis' — дорога построена (бесплатной картой или 2ГИС; так это значение понимают уже выпущенные версии приложения), 'near' — только порядок от ближнего. */
 export interface RoutePlan { source: '2gis' | 'near'; distance: number; duration: number; stops: PlanStop[] }
 
 export const MAX_STOPS = 60;
@@ -119,6 +122,15 @@ export async function planRoute(start: Pt, stops: Stop[], deps: Deps = {}): Prom
   // Два заказа в один дом — одна остановка для 2ГИС.
   const spots: Array<Stop & { all: Stop[] }> = [];
   for (const s of stops) { const same = spots.find((x) => meters(x, s) < 15); if (same) same.all.push(s); else spots.push({ ...s, all: [s] }); }
+  const free = spots.length ? await freeRoute(start, spots, d.fetchImpl) : null;
+  if (free) {
+    return {
+      source: '2gis', distance: free.reduce((s, l) => s + l.distance, 0), duration: free.reduce((s, l) => s + l.duration, 0),
+      stops: free.flatMap((l) => spots[l.i].all.map((s, j) => ({
+        number: s.number, lat: s.lat, lng: s.lng, ...(j === 0 ? { distance: l.distance, duration: l.duration, line: l.line } : { distance: 0, duration: 0, line: [] }),
+      }))),
+    };
+  }
   const solved = on && spots.length > 1 ? await tsp(start, spots, d) : null;
   const order = solved?.map((l) => l.i) ?? nearestOrder(start, spots);
   const seq = order.map((i) => spots[i]);

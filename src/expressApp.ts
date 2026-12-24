@@ -1,5 +1,6 @@
 // test update 23.08
 // update 23.08-2
+import { freeTile } from './services/freeMap.service';
 import { refreshServiceKeys } from './services/serviceKeys';
 import express from 'express';
 import cors from 'cors';
@@ -66,6 +67,17 @@ app.use((_req, res, next) => {
 });
 
 app.use(cors());
+// Тайлы бесплатной карты: открытые данные, без ключа и без админской защиты.
+app.get('/map/t/:style/:z/:x/:y', async (req, res) => {
+  const { style: st, z, x } = req.params; const y = req.params.y.replace(/\.webp$/, '');
+  if (!/^[dn]$/.test(st) || ![z, x, y].every((v) => /^\d{1,7}$/.test(v))) return res.status(404).end();
+  const t = await freeTile(st, z, x, y);
+  if (!t) return res.status(503).end();
+  if (!t.body) return res.status(t.status === 404 ? 404 : 502).end();
+  res.setHeader('Content-Type', 'image/webp');
+  res.setHeader('Cache-Control', 'public, max-age=1209600');
+  res.end(t.body);
+});
 // Защита административных API (Basic, ADMIN_USER / ADMIN_PASSWORD). Стоит ДО
 // разбора тела запроса и ДО всех роутеров: закрыто всё под /api/, кроме явного
 // списка публичных путей (/api/health, API приложения /api/shop/* с его

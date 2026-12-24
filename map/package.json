@@ -1,0 +1,7 @@
+{
+  "name": "mymarket-map",
+  "private": true,
+  "description": "Бесплатная карта My Market: тайлы, дом под меткой и маршрут курьера (OpenStreetMap + OSRM)",
+  "main": "server.js",
+  "dependencies": { "@napi-rs/canvas": "0.1.80", "@project-osrm/osrm": "26.5.0", "better-sqlite3": "12.4.1" }
+}

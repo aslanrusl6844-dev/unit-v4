@@ -6,6 +6,7 @@
 import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
 import { ALMATY, call, dgisEnabled, normalizeAddressQuery } from './dgis.service';
+import { freeMapReady, freePlace } from './freeMap.service';
 
 const FIELDS = 'items.point,items.address,items.adm_div';
 export interface OrderAddress { id: string; city: string; street: string; house: string; lat?: number | null; lng?: number | null }
@@ -83,6 +84,11 @@ const point = (item: any): { lat: number; lng: number } | null => {
 /** null — 2ГИС недоступен (попробуем позже); 'none' — адрес не найден. */
 export async function findOrderGeo(o: Omit<OrderAddress, 'id'>, fetchImpl: typeof fetch = fetch): Promise<OrderGeo | 'none' | null> {
   if (o.lat != null && o.lng != null) {
+    // Покупатель поставил метку — район знает наша карта, 2ГИС не нужен.
+    const free = await freePlace(o.lat, o.lng, fetchImpl);
+    const district = free ? free.district || free.city : '';
+    if (free && district) return { district, area: cleanAreaName(free.area), lat: o.lat, lng: o.lng };
+    if (!dgisEnabled()) return free ? 'none' : null;
     const q = { lat: String(o.lat), lon: String(o.lng), fields: FIELDS, locale: 'ru_KZ' };
     let items = await call('/items/geocode', { ...q, type: 'building' }, fetchImpl);
     if (items && !items.some(areaOfItem)) items = await call('/items/geocode', { ...q, type: 'adm_div' }, fetchImpl);
@@ -90,6 +96,7 @@ export async function findOrderGeo(o: Omit<OrderAddress, 'id'>, fetchImpl: typeo
     const hit = items.map(areaOfItem).find(Boolean);
     if (hit) return { district: hit.district, area: hit.area, lat: o.lat, lng: o.lng };
   }
+  if (!dgisEnabled()) return 'none';
   const split = splitStreet(o.street);
   for (const v of [{ street: o.street, house: o.house }, ...(split ? [split] : [])]) {
     const items = await call('/items/geocode', {
@@ -107,7 +114,7 @@ export async function findOrderGeo(o: Omit<OrderAddress, 'id'>, fetchImpl: typeo
 /** Определяет район заказа и записывает в заказ. Никогда не бросает исключений. */
 export async function resolveOrderGeo(o: OrderAddress, fetchImpl: typeof fetch = fetch): Promise<OrderGeo | 'none' | null> {
   try {
-    if (!dgisEnabled()) return null;
+    if (!dgisEnabled() && !(await freeMapReady(fetchImpl))) return null;
     const g = await findOrderGeo(o, fetchImpl);
     if (!g) return null;
     await prisma.shopOrder.update({
@@ -127,7 +134,7 @@ type GeoRow = OrderAddress & { geoStatus?: string | null; district?: string | nu
 
 /** Доопределяет районы у заказов, где их ещё нет (по 4 сразу, не дольше budgetMs). Меняет переданные строки. */
 export async function fillOrderGeo<T extends GeoRow>(orders: T[], limit = 40, budgetMs = 6000): Promise<T[]> {
-  const todo = dgisEnabled() ? orders.filter((o) => !o.geoStatus).slice(0, limit) : [];
+  const todo = orders.some((o) => !o.geoStatus) && (dgisEnabled() || (await freeMapReady())) ? orders.filter((o) => !o.geoStatus).slice(0, limit) : [];
   const until = Date.now() + budgetMs;
   let i = 0;
   let down = false;

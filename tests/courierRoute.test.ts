@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 process.env.DATABASE_URL ||= 'postgresql://stub:stub@127.0.0.1:1/none';
-process.env.DGIS_API_KEY = 'K1';
+process.env.DGIS_API_KEY = 'K1'; process.env.FREE_MAP = '0';
 const load = () => import('../src/services/courierRoute.service');
 
 const start = { lat: 43.0, lng: 76.0 };
