@@ -1,3 +1,4 @@
+import { courierFormFromApp, courierFormProblem } from '../services/courierForm';
 import { RESERVED_SLOTS, UNDER_SHOWCASE_SLOT, normalizeTransition, normalizeCaption } from '../config/banners';
 import { attributeItems } from '../services/creatorSales.service';
 import { Router } from 'express';
@@ -1892,7 +1893,8 @@ shopRouter.post('/courier/register', async (req, res) => {
   // Логируем КАЖДУЮ попытку регистрации — телефон и есть ли фото — ещё до
   // валидации, чтобы при любом отказе (400) в логах было видно, что вообще
   // пришло, а не только факт "не получилось".
-  const rawPhone = req.body?.phone;
+  const form = courierFormFromApp(req.body);
+  const rawPhone = form.phone;
   const hasIdPhoto = Boolean(req.body?.idPhotoUrl);
   const hasFacePhoto = Boolean(req.body?.facePhotoUrl);
   logger.info(
@@ -1900,11 +1902,11 @@ shopRouter.post('/courier/register', async (req, res) => {
     '[Shop API] POST /courier/register — попытка регистрации',
   );
 
-  const parsed = courierRegisterSchema.safeParse(req.body);
+  const parsed = courierRegisterSchema.safeParse(form);
   if (!parsed.success) {
     const reason = JSON.stringify(parsed.error.flatten().fieldErrors);
     logger.warn({ phone: rawPhone, hasIdPhoto, hasFacePhoto, reason }, '[Shop API] /courier/register отклонён — неверные данные (400)');
-    return res.status(400).json({ error: 'Неверные данные регистрации', details: parsed.error.flatten() });
+    return res.status(400).json({ error: courierFormProblem(Object.keys(parsed.error.flatten().fieldErrors)), details: parsed.error.flatten() });
   }
 
   const normalizedPhone = normalizePhone(parsed.data.phone);
