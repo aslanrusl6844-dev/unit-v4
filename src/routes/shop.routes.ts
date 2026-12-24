@@ -1,3 +1,4 @@
+import { planForCourier, MAX_STOPS } from '../services/courierRoute.service';
 import { mayCarryOwnOrder } from '../services/ownOrder';
 import { courierFormFromApp, courierFormProblem } from '../services/courierForm';
 import { RESERVED_SLOTS, UNDER_SHOWCASE_SLOT, normalizeTransition, normalizeCaption } from '../config/banners';
@@ -2596,6 +2597,47 @@ shopRouter.get('/courier/my-orders', async (req, res) => {
   } catch (err: any) {
     logger.error({ err }, '[Shop API] Ошибка получения заказов курьера');
     res.status(500).json({ error: 'Не удалось получить заказы', details: String(err?.message ?? err) });
+  }
+});
+
+const courierRouteSchema = z.object({
+  courierPhone: z.string().min(1),
+  lat: z.number().min(-90).max(90).optional().nullable(),
+  lng: z.number().min(-180).max(180).optional().nullable(),
+  orders: z.array(z.string().min(1).max(40)).max(200).optional(),
+});
+
+/**
+ * «Построить маршрут»: порядок адресов с пробками и дорога на карте. Только свои заказы в работе
+ * и только с токеном входа с номера курьера — в ответе точки домов покупателей.
+ */
+shopRouter.post('/courier/route', async (req, res) => {
+  const parsed = courierRouteSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
+  try {
+    const courier = await findActiveCourierOrFail(parsed.data.courierPhone, res);
+    if (!courier) return;
+    const own = (await customerFromToken(req.header('authorization')).catch(() => null)) === courier.phone;
+    if (!own) return res.status(401).json({ error: 'Выйдите из аккаунта и войдите заново', reason: 'relogin' });
+    const want = parsed.data.orders ? new Set(parsed.data.orders) : null;
+    const active = (await prisma.shopOrder.findMany({ where: { courierId: courier.id }, orderBy: { createdAt: 'desc' } }))
+      .filter((o) => (o.status === 'picked' || o.status === 'in_transit') && (!want || want.has(o.number)));
+    await fillOrderGeo(active, 40, 5000);
+    const ready = active.flatMap((o) => {
+      const lat = o.geoLat ?? o.lat; const lng = o.geoLng ?? o.lng;
+      return lat != null && lng != null ? [{ number: o.number, lat, lng }] : [];
+    });
+    if (!ready.length) return res.status(409).json({ error: 'Нет адресов на карте. Уточните адрес у клиента' });
+    if (ready.length > MAX_STOPS) return res.status(409).json({ error: `Слишком много адресов: ${ready.length}. Постройте маршрут по одному району` });
+    const known = parsed.data.lat != null && parsed.data.lng != null;
+    // Телефон не сказал, где курьер, — считаем от первого адреса «от центра», без выдуманного отрезка.
+    const start = known ? { lat: parsed.data.lat as number, lng: parsed.data.lng as number } : { lat: 43.2567, lng: 76.9286 };
+    const plan = await planForCourier(courier.id, start, ready);
+    if (plan === 'limit') return res.status(429).json({ error: 'Маршрут строили слишком часто. Подождите немного' });
+    res.json({ ok: true, fromCourier: known, ...plan, skipped: active.filter((o) => !ready.some((r) => r.number === o.number)).map((o) => o.number) });
+  } catch (err: any) {
+    logger.error({ err }, '[Маршрут] POST /courier/route упал');
+    res.status(500).json({ error: 'Не удалось построить маршрут' });
   }
 });
 
