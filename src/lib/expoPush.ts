@@ -44,7 +44,7 @@ export async function sendCourierApprovedPush(phone: string): Promise<void> {
     }
     const r = await sendBroadcast({
       title: 'My Market',
-      body: 'Ваша заявка на курьера одобрена. Откройте «Я курьер» и заполните данные.',
+      body: 'Ваша заявка на курьера одобрена. Откройте «Курьерская» в профиле и заполните анкету.',
       tokens: [record.token],
       data: { type: 'courier_approved' },
     });

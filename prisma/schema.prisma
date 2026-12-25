@@ -541,6 +541,9 @@ model Courier {
   address          String?
   vehicle          String?   // авто (марка/модель/номер)
   agreeContractAt  DateTime? // дата согласия с договором-офертой
+  // Изменения анкеты, которые ждут «Одобрить» в админке (карта, имя, прописка, фото): JSON { at, set }.
+  // До решения работают прежние данные. См. services/ownCabinet.service.ts.
+  pendingChanges   Json?
 }
 
 // Выплата курьеру за доставку одного заказа — создаётся автоматически при
@@ -1344,6 +1347,9 @@ model Creator {
   kind          String   @default("creator") // creator — любые товары приложения за процент; seller — продавец ИП/ТОО, в эфире только свои товары
   companyName   String?  // продавец: «ИП Иванов» / «ТОО Ромашка»
   bin           String?  // продавец: ИИН/БИН
+  requisitesType  String? // куда платить креатору: "kaspi" | "card"
+  requisitesValue String?
+  pendingChanges  Json?   // изменения, которые ждут «Одобрить» в админке: JSON { at, set }
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 }

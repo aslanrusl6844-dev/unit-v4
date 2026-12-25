@@ -1,6 +1,9 @@
 import { planForCourier, MAX_STOPS } from '../services/courierRoute.service';
 import { mayCarryOwnOrder } from '../services/ownOrder';
 import { courierFormFromApp, courierFormProblem } from '../services/courierForm';
+import { ownPhoneOf, ownPhoneOnly } from '../middleware/ownPhone';
+import { CabinetError, courierProfileSchema, courierRegistered, courierView, parseRequisites, REQUISITES_HINT, saveCourierProfile } from '../services/ownCabinet.service';
+import { isOwnMedia } from '../services/liveGoods';
 import { RESERVED_SLOTS, UNDER_SHOWCASE_SLOT, normalizeTransition, normalizeCaption } from '../config/banners';
 import { attributeItems } from '../services/creatorSales.service';
 import { Router } from 'express';
@@ -1756,8 +1759,10 @@ shopRouter.get('/courier/me', async (req, res) => {
  * ни rejected, ни уже collected). Адрес — тот же, что у заказа; заказа нет —
  * address: null, заявку не роняем (та же логика, что в админском списке).
  */
-shopRouter.get('/courier/returns', async (_req, res) => {
+shopRouter.get('/courier/returns', ownPhoneOnly, async (req, res) => {
   try {
+    // Здесь адреса и телефоны клиентов — только действующему курьеру.
+    if (!(await findActiveCourierOrFail(ownPhoneOf(req), res))) return;
     const returns = await prisma.shopReturn.findMany({
       where: { status: 'approved' },
       orderBy: { createdAt: 'asc' },
@@ -1798,8 +1803,9 @@ shopRouter.get('/courier/returns', async (_req, res) => {
  * статус не трогаем. Заказ и остатки эта кнопка не меняет — только статус
  * самой заявки на возврат.
  */
-shopRouter.post('/courier/returns/:id/collect', async (req, res) => {
+shopRouter.post('/courier/returns/:id/collect', ownPhoneOnly, async (req, res) => {
   try {
+    if (!(await findActiveCourierOrFail(ownPhoneOf(req), res))) return;
     const ret = await prisma.shopReturn.findUnique({ where: { id: req.params.id } });
     if (!ret) return res.status(404).json({ error: 'Заявка не найдена' });
     if (ret.status !== 'approved') {
@@ -1818,7 +1824,7 @@ shopRouter.post('/courier/returns/:id/collect', async (req, res) => {
  * пустой ответ (null), а не 404: это нормальное состояние «сервер ещё не
  * приглашал этот номер», не ошибка.
  */
-shopRouter.get('/courier/invite', async (req, res) => {
+shopRouter.get('/courier/invite', ownPhoneOnly, async (req, res) => {
   const normalizedPhone = normalizePhone(String(req.query.phone ?? ''));
   if (!normalizedPhone) return res.status(400).json({ error: 'Некорректный номер телефона' });
 
@@ -1843,7 +1849,7 @@ shopRouter.get('/courier/invite', async (req, res) => {
  * заявку задним числом не трогаем — админ уже принял решение по ней).
  * Ответ отдаёт статус ТОЛЬКО этого телефона — ничего о чужих заявках.
  */
-shopRouter.post('/courier/apply', async (req, res) => {
+shopRouter.post('/courier/apply', ownPhoneOnly, async (req, res) => {
   const parsed = courierApplySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
 
@@ -1906,7 +1912,7 @@ const courierRegisterSchema = z.object({
  * проставляется автоматически моментом регистрации — считаем, что
  * заполнение формы регистрации и есть момент согласия с офертой.
  */
-shopRouter.post('/courier/register', async (req, res) => {
+shopRouter.post('/courier/register', ownPhoneOnly, async (req, res) => {
   // Логируем КАЖДУЮ попытку регистрации — телефон и есть ли фото — ещё до
   // валидации, чтобы при любом отказе (400) в логах было видно, что вообще
   // пришло, а не только факт "не получилось".
@@ -1945,12 +1951,21 @@ shopRouter.post('/courier/register', async (req, res) => {
   }
 
   try {
+    // Анкета уже есть — правка идёт через «Мои данные»: реквизиты и документы ждут «Одобрить» в админке.
+    const existing = await prisma.courier.findUnique({ where: { phone: normalizedPhone } });
+    if (courierRegistered(existing as any)) {
+      return res.status(409).json({ error: 'Анкета уже заполнена. Изменить данные можно через шестерёнку в кабинете', reason: 'registered' });
+    }
+    const requisites = parseRequisites(parsed.data.requisitesValue);
+    if (!requisites) return res.status(400).json({ error: REQUISITES_HINT });
+    if (!isOwnMedia(parsed.data.idPhotoUrl) || !isOwnMedia(parsed.data.facePhotoUrl)) return res.status(400).json({ error: 'Загрузите фото через приложение' });
     const name = `${parsed.data.firstName} ${parsed.data.lastName}`.trim();
     const commonData = {
       name,
-      requisitesType: parsed.data.requisitesType,
-      requisitesValue: parsed.data.requisitesValue,
-      iin: parsed.data.iin,
+      requisitesType: requisites.type,
+      requisitesValue: requisites.value,
+      // ИИН — из вакансии, которую заполнили вы; из анкеты — только если там его не было.
+      iin: application.iin || parsed.data.iin,
       address: parsed.data.address,
       vehicle: parsed.data.vehicle,
       idPhotoUrl: parsed.data.idPhotoUrl,
@@ -1962,10 +1977,34 @@ shopRouter.post('/courier/register', async (req, res) => {
       create: { ...commonData, phone: normalizedPhone, agreeContractAt: new Date() },
     });
     logger.info({ phone: normalizedPhone, courierId: courier.id }, '[Shop API] /courier/register — успешно сохранён');
-    res.status(201).json({ id: courier.id, name: courier.name, phone: courier.phone });
+    res.status(201).json({ id: courier.id, name: courier.name, phone: courier.phone, profile: courierView(courier as any) });
   } catch (err: any) {
     logger.error({ err, phone: normalizedPhone }, '[Shop API] Ошибка регистрации курьера (500)');
     res.status(500).json({ error: 'Не удалось зарегистрировать курьера', details: String(err?.message ?? err) });
+  }
+});
+
+/** «Мои данные» курьера (шестерёнка): только свои, карта и ИИН скрыты. */
+shopRouter.get('/courier/profile', ownPhoneOnly, async (req, res) => {
+  try {
+    const courier = await prisma.courier.findUnique({ where: { phone: ownPhoneOf(req) } });
+    if (!courier) return res.status(404).json({ error: 'Анкеты курьера ещё нет' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(courierView(courier as any));
+  } catch (err: any) {
+    logger.error({ err }, '[Shop API] GET /courier/profile упал');
+    res.status(500).json({ error: 'Не удалось получить данные' });
+  }
+});
+shopRouter.post('/courier/profile', ownPhoneOnly, async (req, res) => {
+  const parsed = courierProfileSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Проверьте данные' });
+  try {
+    res.json(await saveCourierProfile(ownPhoneOf(req), parsed.data));
+  } catch (err: any) {
+    if (err instanceof CabinetError) return res.status(err.status).json({ error: err.message });
+    logger.error({ err }, '[Shop API] POST /courier/profile упал');
+    res.status(500).json({ error: 'Не удалось сохранить данные' });
   }
 });
 
@@ -1987,7 +2026,12 @@ const courierPhotoUpload = multer({ storage: multer.memoryStorage(), limits: { f
  * ошибок Express, МИМО try/catch в самом хендлере — получался неясный
  * ответ вместо понятного "файл слишком большой". Так — ловим сами.
  */
-shopRouter.post('/courier/upload-photo', (req, res, next) => {
+shopRouter.post('/courier/upload-photo', ownPhoneOnly, async (req, res, next) => {
+  // Фото документов принимаем только от тех, кого вы одобрили курьером.
+  const application = await prisma.shopCourierApplication.findUnique({ where: { phone: ownPhoneOf(req) } }).catch(() => null);
+  if (application?.status !== 'approved') return res.status(403).json({ error: 'Телефон не одобрен для регистрации курьера' });
+  next();
+}, (req, res, next) => {
   courierPhotoUpload.single('file')(req, res, (err: any) => {
     if (err) {
       if (err.code === 'LIMIT_FILE_SIZE') {
@@ -2015,7 +2059,7 @@ shopRouter.post('/courier/upload-photo', (req, res, next) => {
 
   try {
     const pathname = `courier/${type}/${Date.now()}-${file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-    const blob = await put(pathname, file.buffer, { access: 'public', contentType: file.mimetype, token: env.blobToken });
+    const blob = await put(pathname, file.buffer, { access: 'public', contentType: file.mimetype, token: env.blobToken, addRandomSuffix: true });
     res.json({ url: blob.url });
   } catch (err: any) {
     logger.error({ err }, '[Shop API] Ошибка загрузки фото курьера');
@@ -2060,7 +2104,7 @@ const courierScanSchema = z.object({
  * забран) и только не для собственного заказа курьера (антифрод: курьер
  * не может "забрать" покупку, оформленную на свой же телефон).
  */
-shopRouter.post('/courier/scan', async (req, res) => {
+shopRouter.post('/courier/scan', ownPhoneOnly, async (req, res) => {
   const parsed = courierScanSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
 
@@ -2109,7 +2153,7 @@ const courierOrderRefSchema = z.object({
 });
 
 /** Курьер выехал с заказом — picked → in_transit. Только для СВОЕГО заказа. */
-shopRouter.post('/courier/start', async (req, res) => {
+shopRouter.post('/courier/start', ownPhoneOnly, async (req, res) => {
   const parsed = courierOrderRefSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
 
@@ -2437,7 +2481,7 @@ shopRouter.post('/auth/delete-account', async (req, res) => {
  * оплате). Только для своего заказа в picked/in_transit. Код уходит ТОЛЬКО покупателю
  * (SMS и пуш, ниже); в ответе курьеру его нет — курьер вводит код, который назвал покупатель.
  */
-shopRouter.post('/courier/request-code', async (req, res) => {
+shopRouter.post('/courier/request-code', ownPhoneOnly, async (req, res) => {
   const parsed = courierOrderRefSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
 
@@ -2499,7 +2543,7 @@ const courierDeliverSchema = z.object({
  *  - Верный код → delivered + создаётся CourierPayout (сумма —
  *    logisticsCost заказа, если больше 0, иначе фиксированные 2000).
  */
-shopRouter.post('/courier/deliver', async (req, res) => {
+shopRouter.post('/courier/deliver', ownPhoneOnly, async (req, res) => {
   const parsed = courierDeliverSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
 
@@ -2626,7 +2670,7 @@ const courierRouteSchema = z.object({
  * «Построить маршрут»: порядок адресов с пробками и дорога на карте. Только свои заказы в работе
  * и только с токеном входа с номера курьера — в ответе точки домов покупателей.
  */
-shopRouter.post('/courier/route', async (req, res) => {
+shopRouter.post('/courier/route', ownPhoneOnly, async (req, res) => {
   const parsed = courierRouteSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   try {

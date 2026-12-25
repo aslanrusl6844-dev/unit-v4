@@ -1,3 +1,4 @@
+import { CabinetError, decideChanges, pendingList } from '../services/ownCabinet.service';
 import { UNDER_SHOWCASE_SLOT, CAROUSEL_LAST_SLOT, MAX_CAROUSEL_BANNERS, isCarouselSlot, nextCarouselSlot, normalizeTransition, normalizeCaption } from '../config/banners';
 import { financeOverview, funnelOverview, ordersOverview, reviewsOverview, pinReview, replyReview, productsOverview, customersOverview } from '../services/shopOverview.service';
 import express, { Router } from 'express';
@@ -1459,6 +1460,28 @@ shopAdminRouter.post('/courier-applications/archive', async (req, res) => {
   } catch (err: any) {
     logger.error({ err }, '[Shop Admin] POST /courier-applications/archive упал');
     res.status(500).json({ error: 'Не удалось перенести заявки', details: String(err?.message ?? err) });
+  }
+});
+
+/** Изменения анкет курьеров и креаторов, которые ждут решения. */
+shopAdminRouter.get('/profile-changes', async (_req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await pendingList());
+  } catch (err: any) {
+    logger.error({ err }, '[Shop Admin] GET /profile-changes упал');
+    res.status(500).json({ error: 'Не удалось получить запросы на изменение' });
+  }
+});
+shopAdminRouter.post('/profile-changes/:kind/:id', async (req, res) => {
+  const { kind, id } = req.params;
+  if ((kind !== 'courier' && kind !== 'creator') || typeof req.body?.approve !== 'boolean' || typeof req.body?.at !== 'string') return res.status(400).json({ error: 'Неверный запрос' });
+  try {
+    res.json(await decideChanges(kind, id, req.body.at, req.body.approve));
+  } catch (err: any) {
+    if (err instanceof CabinetError) return res.status(err.status).json({ error: err.message });
+    logger.error({ err }, '[Shop Admin] POST /profile-changes упал');
+    res.status(500).json({ error: 'Не удалось сохранить решение' });
   }
 });
 

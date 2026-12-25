@@ -230,12 +230,13 @@
     }
 
     const safe = (p) => p.catch(() => null);
-    const [dash, questions, staff, couriers, returns] = await Promise.all([
+    const [dash, questions, staff, couriers, returns, changes] = await Promise.all([
       safe(api('/shop-admin/dashboard')),
       safe(api('/shop-admin/questions?status=unanswered')),
       safe(api('/staff-admin')),
       safe(api('/shop-admin/courier-applications')),
       safe(api('/shop-admin/returns')),
+      safe(api('/shop-admin/profile-changes')),
     ]);
     const n = (v) => (v == null ? '—' : fmtN(v));
     const qCount = Array.isArray(questions) ? questions.length : null;
@@ -248,6 +249,7 @@
       ['Вопросы без ответа', qCount, 'reviews'],
       ['Товары на проверке', reviewCount, 'staff'],
       ['Заявки курьеров', courierApps, 'couriers'],
+      ['Меняют реквизиты и данные', Array.isArray(changes) ? changes.length : null, 'couriers'],
       ['Возвраты ждут решения', returnsPending, 'returns'],
     ];
     const active = tasks.filter(([, v]) => v);

@@ -8,6 +8,7 @@ import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { bearer, phoneIn, sessions } from './ownToken';
 
 const APP_KEY = randomBytes(8).toString('hex');
 const ADMIN_USER = 'admin-test';
@@ -82,6 +83,7 @@ const table = (rows: () => Row[], set: (r: Row[]) => void, idNum = false) => ({
   delete: async (a: Row) => { set(rows().filter((r) => r.id !== a.where.id)); return {}; },
 });
 const stub: Record<string, any> = {
+  shopCustomerSession: sessions,
   creator: table(() => creators, (r) => { creators = r; }),
   liveStream: table(() => streams, (r) => { streams = r; }),
   creatorVideo: table(() => videos, (r) => { videos = r; }),
@@ -118,7 +120,7 @@ function call(method: string, path: string, body?: unknown, admin = false): Prom
     if (admin) {
       headers.authorization = `Basic ${Buffer.from(`${ADMIN_USER}:${ADMIN_PASSWORD}`).toString('base64')}`;
       headers.origin = `http://127.0.0.1:${port}`;
-    } else headers['x-app-key'] = APP_KEY;
+    } else { headers['x-app-key'] = APP_KEY; const p = phoneIn(path, body); if (p) headers.authorization = bearer(p); }
     const r = http.request({ host: '127.0.0.1', port, method, path, headers }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c) => chunks.push(c));

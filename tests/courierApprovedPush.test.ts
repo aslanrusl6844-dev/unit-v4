@@ -76,7 +76,7 @@ after(() => new Promise<void>((r) => server.close(() => r())));
 const application = (o: Row = {}): Row => ({ id: 'a1', phone: '77011112233', name: 'Али Ким', city: 'Алматы', iin: '900101300123', status: 'pending', archived: false, createdAt: new Date('2026-10-01'), reviewedAt: null, ...o });
 beforeEach(() => { apps = []; tokens = []; expoCalls = []; expoDown = false; });
 
-const TEXT = 'Ваша заявка на курьера одобрена. Откройте «Я курьер» и заполните данные.';
+const TEXT = 'Ваша заявка на курьера одобрена. Откройте «Курьерская» в профиле и заполните анкету.';
 
 describe('«Одобрить» → пуш курьеру', () => {
   test('есть токен по телефону заявки → пуш с нужным текстом именно на этот токен', async () => {

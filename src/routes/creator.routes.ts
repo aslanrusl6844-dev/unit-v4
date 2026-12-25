@@ -7,6 +7,9 @@ import { env } from '../config/env';
 import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
 import { normalizePhone } from './shop.routes';
+import { ownPhoneOf, ownPhoneOnly } from '../middleware/ownPhone';
+import { customerFromToken } from '../services/customerProfile.service';
+import { CabinetError, creatorProfileSchema, creatorView, saveCreatorProfile } from '../services/ownCabinet.service';
 import { approveApplication, CREATOR_DEFAULT_PERCENT, normalizePercent, parseAnswers } from '../services/creator.service';
 
 /**
@@ -68,6 +71,8 @@ creatorRouter.post('/apply', async (req, res) => {
   try {
     const existing = await prisma.creatorApplication.findUnique({ where: { phone } });
     if (existing && existing.status !== 'pending') return res.json({ status: existing.status });
+    // Уже отправленную анкету переписывает только её хозяин (вход со своего номера).
+    if (existing && (await customerFromToken(req.header('authorization'))) !== phone) return res.json({ status: existing.status });
     const app = existing
       ? await prisma.creatorApplication.update({ where: { phone }, data })
       : await prisma.creatorApplication.create({ data: { ...data, phone, status: 'pending' } });
@@ -92,6 +97,30 @@ creatorRouter.get('/me', async (req, res) => {
   } catch (err: any) {
     logger.error({ err }, '[Creator] GET /me упал');
     res.status(500).json({ error: 'Не удалось получить статус' });
+  }
+});
+
+/** «Мои данные» креатора (шестерёнка): только свои, карта скрыта. */
+creatorRouter.get('/profile', ownPhoneOnly, async (req, res) => {
+  try {
+    const c = await prisma.creator.findUnique({ where: { phone: ownPhoneOf(req) } });
+    if (!c || !c.active) return res.status(403).json({ error: 'Только для креаторов' });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await creatorView(c as any));
+  } catch (err: any) {
+    logger.error({ err }, '[Creator] GET /profile упал');
+    res.status(500).json({ error: 'Не удалось получить данные' });
+  }
+});
+creatorRouter.post('/profile', ownPhoneOnly, async (req, res) => {
+  const parsed = creatorProfileSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Проверьте данные' });
+  try {
+    res.json(await saveCreatorProfile(ownPhoneOf(req), parsed.data));
+  } catch (err: any) {
+    if (err instanceof CabinetError) return res.status(err.status).json({ error: err.message });
+    logger.error({ err }, '[Creator] POST /profile упал');
+    res.status(500).json({ error: 'Не удалось сохранить данные' });
   }
 });
 

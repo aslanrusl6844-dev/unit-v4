@@ -1,3 +1,4 @@
+import { ownPhoneOnly } from '../middleware/ownPhone';
 import express, { Router } from 'express';
 import { waitUntil } from '@vercel/functions';
 import { z } from 'zod';
@@ -50,6 +51,8 @@ function limited(key: string, max = 60): boolean {
   return arr.length > max;
 }
 
+// Кабинет креатора (эфир, видео, фото, анонсы): только вошедший со своего номера.
+liveRouter.use('/creator', ownPhoneOnly);
 const phoneOf = (raw: unknown) => normalizePhone(String(raw ?? ''));
 
 /** Пачка нажатий ♥ (как в ТикТоке): 1..100 за один запрос, иначе 0 — обычный лайк/снять лайк. */
