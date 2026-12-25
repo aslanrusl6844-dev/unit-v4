@@ -36,7 +36,7 @@ export interface BroadcastResult {
 
 /** Одно сообщение Expo: без картинки поля richContent/image не добавляются вовсе. */
 export function buildExpoMessage(token: string, title: string, body: string, imageUrl?: string | null, data?: Record<string, string>) {
-  const msg: Record<string, unknown> = { to: token, title, body, sound: 'default', data: { type: 'broadcast', ...(data ?? {}) } };
+  const msg: Record<string, unknown> = { to: token, title, body, sound: data?.quiet === '1' ? null : 'default', data: { type: 'broadcast', ...(data ?? {}) } };
   if (imageUrl) {
     msg.richContent = { image: imageUrl };
     (msg.data as Record<string, unknown>).image = imageUrl;

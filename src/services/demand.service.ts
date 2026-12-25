@@ -35,6 +35,8 @@ const ALIAS: Array<[RegExp, string]> = [
 export function demandKey(s: string): string {
   let t = s.toLowerCase();
   for (const [re, to] of ALIAS) t = t.replace(re, to);
+  // Объём памяти — та же просьба: «iPhone 17 Pro» и «iPhone 17 Pro 256GB» одной строкой.
+  t = t.replace(/(?<![\p{L}\d])\d+\s?(?:гб|gb|тб|tb)(?![\p{L}\d])/gu, ' ').trim() || t;
   const parts = tokens(t).map(looseKey).filter(Boolean).sort();
   return parts.join(' ') || t.replace(/\s+/g, ' ').trim();
 }

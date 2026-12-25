@@ -45,6 +45,8 @@ test('одна просьба разными словами — один клю�
   assert.equal(demandKey('айфон 17 про'), demandKey('iPhone 17 Pro'));
   assert.equal(demandKey('чайник стеклянный'), demandKey('Стеклянный чайник'));
   assert.equal(demandKey('самсунг s22'), demandKey('Samsung S22'));
+  assert.equal(demandKey('iPhone 17 Pro 256GB'), demandKey('айфон 17 про 128 гб'));
+  assert.ok(demandKey('256 гб'));
   assert.notEqual(demandKey('iPhone 17 Pro'), demandKey('iPhone 16 Pro'));
   assert.ok(demandKey('қазан'));
 });

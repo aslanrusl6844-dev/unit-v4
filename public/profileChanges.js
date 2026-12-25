@@ -22,7 +22,7 @@
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px">${list.map((q, n) => {
     const money = q.items.some((i) => i.key === 'requisites');
     return `<section style="border:1px solid var(--border,#e5e7eb);border-radius:16px;padding:14px"><div style="font-size:16px;font-weight:800">${esc(q.name)}</div>
-        <div class="panel__hint" style="margin-bottom:8px">${q.kind === 'courier' ? 'Курьер' : 'Креатор'} · ${esc(when(q.at))}</div>${q.items.map(row).join('')}
+        <div class="panel__hint" style="margin-bottom:8px">${{ courier: 'Курьер', creator: 'Креатор', yard: 'Магазин «Двора»' }[q.kind]} · ${esc(when(q.at))}</div>${q.items.map(row).join('')}
         ${money ? `<p style="background:#fff4d6;color:#5c4300;border-radius:10px;padding:10px 12px;margin:10px 0 0">Меняются реквизиты. Сначала позвоните: <a href="tel:+${esc(q.phone)}" style="color:inherit;font-weight:700">+${esc(q.phone)}</a></p>` : ''}
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn btn--accent" style="min-height:44px" data-pc="${n}" data-ok="1" ${busy ? 'disabled' : ''}>Одобрить</button><button class="btn btn--ghost" style="min-height:44px" data-pc="${n}" data-ok="0" ${busy ? 'disabled' : ''}>Отклонить</button></div></section>`;
   }).join('')}</div></div>`;

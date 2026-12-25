@@ -77,7 +77,7 @@ export function buildFcmMessage(token: string, title: string, body: string, imag
       token,
       data: { type: 'broadcast', ...(data ?? {}), title, body, ...(imageUrl ? { image: imageUrl } : {}) },
       android: { priority: 'HIGH' },
-      apns: { payload: { aps: { alert: { title, body }, sound: 'default', ...(imageUrl ? { 'mutable-content': 1 } : {}) } }, ...(imageUrl ? { fcm_options: { image: imageUrl } } : {}) },
+      apns: { payload: { aps: { alert: { title, body }, ...(data?.quiet === '1' ? {} : { sound: 'default' }), ...(imageUrl ? { 'mutable-content': 1 } : {}) } }, ...(imageUrl ? { fcm_options: { image: imageUrl } } : {}) },
     };
     return msg;
   }

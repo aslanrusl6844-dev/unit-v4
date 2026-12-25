@@ -124,7 +124,7 @@ before(async () => {
   port = (server.address() as any).port;
 });
 after(() => new Promise<void>((r) => server.close(() => r())));
-beforeEach(() => { orders = []; devices = [{ phone: '77001112233', token: 'ExponentPushToken[known]' }]; codes = []; yardShops = []; calls = []; expoCalls = []; expoOk = true; smsCalls = []; smsOk = true; });
+beforeEach(() => { orders = []; devices = [{ phone: '77001112233', token: 'ExponentPushToken[known]', trusted: true }]; codes = []; yardShops = []; calls = []; expoCalls = []; expoOk = true; smsCalls = []; smsOk = true; });
 
 describe('POST /auth/request-code', () => {
   test('известный номер: код уходит пушем на его устройство, платное SMS не тратится, в ответе кода нет', async () => {
@@ -224,7 +224,7 @@ describe('POST /auth/verify-code', () => {
   });
 
   test('код для другого номера не подходит', async () => {
-    devices.push({ phone: '77002223344', token: 'ExponentPushToken[other]' });
+    devices.push({ phone: '77002223344', token: 'ExponentPushToken[other]', trusted: true });
     await call('/api/shop/auth/request-code', { phone: '+77001112233' });
     const r = await call('/api/shop/auth/verify-code', { phone: '+77002223344', code: sentCode() });
     assert.equal(r.status, 400);

@@ -12,6 +12,7 @@
 import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { bearer, phoneIn, sessions } from './ownToken';
 import { randomBytes } from 'node:crypto';
 
 const APP_KEY = randomBytes(8).toString('hex');
@@ -34,6 +35,7 @@ function match(row: Row, where: Row = {}): boolean {
 }
 
 const stub: Row = {
+  shopCustomerSession: sessions,
   yardShop: {
     findMany: async (a: Row = {}) => tables.shop.filter((r) => match(r, a.where)).map((r) => ({ ...r })),
     findUnique: async (a: Row) => {
@@ -104,6 +106,8 @@ function call(method: string, path: string, body?: unknown, headers: Record<stri
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const h: Record<string, string> = { ...headers };
+    const own = phoneIn(path, body) || phoneIn('', { phone: (body as any)?.buyerPhone });
+    if (own && h['x-app-key']) h.authorization = bearer(own);
     if (payload !== undefined) { h['content-type'] = 'application/json'; h['content-length'] = String(Buffer.byteLength(payload)); }
     const r = http.request({ host: '127.0.0.1', port, method, path, headers: h }, (res) => {
       const chunks: Buffer[] = [];
@@ -214,7 +218,7 @@ describe('GET /yard/nearby — radius покупателя и радиус ма�
     seedShop({ paidUntil: new Date(Date.now() - 1000) });
     const r = await call('GET', `/api/shop/yard/nearby?${q(100)}`);
     assert.equal(r.json.length, 1);
-    assert.deepEqual(Object.keys(r.json[0]).sort(), ['id', 'items', 'lat', 'lng', 'meters', 'name', 'photo']);
+    assert.deepEqual(Object.keys(r.json[0]).sort(), ['id', 'items', 'lat', 'lng', 'meters', 'name', 'open', 'photo']);
     assert.equal(r.json[0].lat, s.lat);
     assert.equal(r.json[0].lng, s.lng);
     assert.equal(JSON.stringify(r.json).includes('phone'), false);
@@ -344,7 +348,7 @@ describe('POST /yard/mine/settings — кабинет магазина', () => {
   test('чужой/неизвестный телефон (магазин не одобрен) → 404; некорректный номер → 400; без x-app-key → 401', async () => {
     seedShop({ phone: '77005550004' });
     assert.equal((await save('+77009999999', { radiusMeters: 300 })).status, 404);
-    assert.equal((await save('abc', { radiusMeters: 300 })).status, 400);
+    assert.equal((await save('abc', { radiusMeters: 300 })).status, 401);
     const noKey = await call('POST', '/api/shop/yard/mine/settings', { phone: '+77005550004', radiusMeters: 300 }, {});
     assert.equal(noKey.status, 401);
     assert.equal(tables.shop[0].radiusMeters, 500);
@@ -424,14 +428,15 @@ describe('видео-инструкция для покупателей (одн�
 });
 
 describe('Профиль магазина из кабинета: фото, название, номер Kaspi', () => {
-  test('фото сохраняется (и старым приложением без телефона) и видно в /yard/shop-photos', async () => {
+  test('фото сохраняется только владельцем (без входа — 401) и видно в /yard/shop-photos', async () => {
     const s = seedShop();
-    const r = await call('POST', '/api/shop/yard/shop-photo', { shopId: s.id, photo: 'https://cdn/x.jpg' });
+    const r = await call('POST', '/api/shop/yard/shop-photo', { shopId: s.id, photo: 'https://cdn/x.jpg', phone: s.phone });
+    assert.equal((await call('POST', '/api/shop/yard/shop-photo', { shopId: s.id, photo: 'https://cdn/y.jpg' })).status, 401);
     assert.equal(r.status, 200, JSON.stringify(r.json));
     assert.equal(tables.shop[0].photo, 'https://cdn/x.jpg');
     assert.deepEqual((await call('GET', '/api/shop/yard/shop-photos')).json.photos, { [s.id]: 'https://cdn/x.jpg' });
-    assert.equal((await call('POST', '/api/shop/yard/shop-photo', { shopId: s.id, photo: 'javascript:alert(1)' })).status, 400);
-    assert.equal((await call('POST', '/api/shop/yard/shop-photo', { shopId: 'nope', photo: 'https://cdn/x.jpg' })).status, 404);
+    assert.equal((await call('POST', '/api/shop/yard/shop-photo', { shopId: s.id, photo: 'javascript:alert(1)', phone: s.phone })).status, 400);
+    assert.equal((await call('POST', '/api/shop/yard/shop-photo', { shopId: 'nope', photo: 'https://cdn/x.jpg', phone: s.phone })).status, 404);
   });
 
   test('чужой телефон — 403; название сохраняется и видно в /yard/shop-names', async () => {
@@ -440,17 +445,19 @@ describe('Профиль магазина из кабинета: фото, на�
     assert.equal((await call('POST', '/api/shop/yard/shop-name', { shopId: s.id, name: '  Мереке  ', phone: s.phone })).status, 200);
     assert.equal(tables.shop[0].name, 'Мереке');
     assert.deepEqual((await call('GET', '/api/shop/yard/shop-names')).json.names, { [s.id]: 'Мереке' });
-    assert.equal((await call('POST', '/api/shop/yard/shop-name', { shopId: s.id, name: 'М' })).status, 400);
+    assert.equal((await call('POST', '/api/shop/yard/shop-name', { shopId: s.id, name: 'М', phone: s.phone })).status, 400);
   });
 
-  test('номер Kaspi — только с телефоном владельца; покупатель видит его через GET', async () => {
-    const s = seedShop();
-    assert.equal((await call('POST', '/api/shop/yard/shop-kaspi', { shopId: s.id, kaspi: '+7 777 123 45 67', payeeName: 'Аслан', payeeSurname: 'Т' })).status, 403);
-    const ok = await call('POST', '/api/shop/yard/shop-kaspi', { shopId: s.id, phone: s.phone, kaspi: '+7 777 123 45 67', payeeName: 'Аслан', payeeSurname: 'Т' });
+  test('номер Kaspi: без входа 401, чужой 403; новый ждёт «Одобрить», покупатель видит прежний', async () => {
+    const s = seedShop({ kaspi: '77770000001', payeeName: 'Аслан' });
+    const body = { shopId: s.id, kaspi: '+7 777 123 45 67', payeeName: 'Аслан', payeeSurname: 'Т' };
+    assert.equal((await call('POST', '/api/shop/yard/shop-kaspi', body)).status, 401);
+    assert.equal((await call('POST', '/api/shop/yard/shop-kaspi', { ...body, phone: '77010000000' })).status, 403);
+    const ok = await call('POST', '/api/shop/yard/shop-kaspi', { ...body, phone: s.phone });
     assert.equal(ok.status, 200, JSON.stringify(ok.json));
-    const g = (await call('GET', `/api/shop/yard/shop-kaspi?shopId=${s.id}`)).json;
-    assert.equal(g.kaspi, '77771234567');
-    assert.equal(g.name, 'Аслан');
+    assert.equal(ok.json.sent, true);
+    assert.equal((await call('GET', `/api/shop/yard/shop-kaspi?shopId=${s.id}`)).json.kaspi, '77770000001');
+    assert.deepEqual(tables.shop[0].pendingChanges.set, { kaspi: '77771234567', payeeSurname: 'Т' });
     assert.equal((await call('GET', '/api/shop/yard/shop-kaspi?shopId=nope')).json.kaspi, null);
   });
 });

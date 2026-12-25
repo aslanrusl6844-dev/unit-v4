@@ -1,4 +1,11 @@
 import { Router } from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import { ownPhoneOf, ownPhoneOnly } from '../middleware/ownPhone';
+import { customerFromToken } from '../services/customerProfile.service';
+import { announce, mergePending, pendingForOwner } from '../services/ownCabinet.service';
+import { savePushToken } from '../services/pushToken.service';
+import { isOwnMedia } from '../services/liveGoods';
+import { FOLLOW_LEVELS, NEWS_PAGE, canNotifyToday, newsView, publishNews, yardOpenNow } from '../services/yardNews.service';
 import { z } from 'zod';
 import { put } from '@vercel/blob';
 import { prisma } from '../db/prisma';
@@ -26,6 +33,12 @@ import {
 
 export const yardRouter = Router();
 
+/** Заказ и адрес: номер покупателя в теле — только свой. */
+const ownBuyerOnly = (req: Request, res: Response, next: NextFunction) => {
+  if (normalizePhone(String(req.body?.buyerPhone ?? '')) !== ownPhoneOf(req)) return res.status(403).json({ error: 'Это можно сделать только со своего номера', reason: 'foreign' });
+  next();
+};
+
 /**
  * Тот же x-app-key, что и у всего /api/shop/* — «Двор» живёт под тем же
  * приложением покупателя, путь /api/shop/yard/....
@@ -52,7 +65,7 @@ yardRouter.use((req, res, next) => {
  * пустой ответ (null): в приложении раздел «Двор» для этого номера пустой,
  * кнопки подачи заявки нет.
  */
-yardRouter.get('/yard/invite', async (req, res) => {
+yardRouter.get('/yard/invite', ownPhoneOnly, async (req, res) => {
   const normalizedPhone = normalizePhone(String(req.query.phone ?? ''));
   if (!normalizedPhone) return res.status(400).json({ error: 'Некорректный номер телефона' });
   try {
@@ -94,7 +107,7 @@ const applySchema = z.object({
  * Одна заявка на телефон: повторная с того же номера, пока ещё pending,
  * обновляет название/фото/точку, решённую заявку задним числом не трогает.
  */
-yardRouter.post('/yard/apply', async (req, res) => {
+yardRouter.post('/yard/apply', ownPhoneOnly, async (req, res) => {
   const parsed = applySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   const normalizedPhone = normalizePhone(parsed.data.phone);
@@ -143,7 +156,7 @@ const yardUploadSchema = z.object({
   dataBase64: z.string().min(1),
 });
 
-yardRouter.post('/yard/upload-photo', async (req, res) => {
+yardRouter.post('/yard/upload-photo', ownPhoneOnly, async (req, res) => {
   const parsed = yardUploadSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   if (!env.blobToken) return res.status(501).json({ error: 'Blob не настроен' });
@@ -167,15 +180,11 @@ yardRouter.post('/yard/upload-photo', async (req, res) => {
 // Регистрация push-токена.
 yardRouter.post('/yard/push-token', async (req, res) => {
   const { phone, token } = req.body ?? {};
-  if (!phone || !token) return res.status(400).json({ error: 'Нужны phone и token' });
+  if (!phone || typeof token !== 'string' || !token || token.length > 4096) return res.status(400).json({ error: 'Нужны phone и token' });
   const normalized = normalizePhone(phone);
   if (!normalized) return res.status(400).json({ error: 'Некорректный телефон' });
   try {
-    await prisma.shopCustomerPushToken.upsert({
-      where: { phone: normalized },
-      update: { token },
-      create: { phone: normalized, token },
-    });
+    if (await savePushToken(normalized, token, req.header('authorization')) === 'foreign') return res.status(403).json({ error: 'Это можно сделать только со своего номера', reason: 'foreign' });
     res.json({ ok: true });
   } catch (err: any) {
     logger.error({ err }, '[Yard] POST /yard/push-token упал');
@@ -183,80 +192,8 @@ yardRouter.post('/yard/push-token', async (req, res) => {
   }
 });
 
-// Debug: проверить, что FIREBASE_KEY загружен и токен получается.
-yardRouter.get('/yard/push-tokens', async (req, res) => {
-  const phone = req.query.phone as string;
-  if (phone) {
-    const normalized = normalizePhone(phone) || phone;
-    const devices = await prisma.shopCustomerPushToken.findMany({ where: { phone: normalized } });
-    return res.json({ phone: normalized, tokens: devices.map(d => ({ phone: d.phone, token: d.token.slice(0, 20) + '...' })) });
-  }
-  const all = await prisma.shopCustomerPushToken.findMany({ take: 10 });
-  res.json({ count: all.length, tokens: all.map(d => ({ phone: d.phone, token: d.token.slice(0, 20) + '...' })) });
-});
-
-yardRouter.get('/yard/push-test', async (req, res) => {
-  const phone = req.query.phone as string;
-  if (!phone) return res.status(400).json({ error: 'phone required' });
-  const normalized = normalizePhone(phone) || phone;
-  try {
-    const devices = await prisma.shopCustomerPushToken.findMany({ where: { phone: normalized } });
-    const results: any[] = [];
-    const token = await (async () => {
-      const keyJson = env.firebaseKey;
-      if (!keyJson) return null;
-      const key = JSON.parse(keyJson);
-      const now = Math.floor(Date.now() / 1000);
-      const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
-      const payload = Buffer.from(JSON.stringify({
-        iss: key.client_email, sub: key.client_email,
-        aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600,
-        scope: 'https://www.googleapis.com/auth/firebase.messaging',
-      })).toString('base64url');
-      const crypto = await import('crypto');
-      const sign = crypto.createSign('RSA-SHA256');
-      sign.update(header + '.' + payload);
-      const signature = sign.sign(key.private_key, 'base64url');
-      const jwt = header + '.' + payload + '.' + signature;
-      const r = await fetch('https://oauth2.googleapis.com/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: 'grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=' + jwt,
-      });
-      const d = await r.json() as any;
-      return d.access_token ?? null;
-    })();
-    if (!token) return res.json({ ok: false, error: 'no access token' });
-    for (const device of devices) {
-      const r = await fetch('https://fcm.googleapis.com/v1/projects/my-market-3e032/messages:send', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: { token: device.token, notification: { title: 'Тест', body: 'Проверка пуша' } } }),
-      });
-      const body = await r.text();
-      results.push({ status: r.status, body: body.slice(0, 300) });
-    }
-    res.json({ ok: true, devices: devices.length, results });
-  } catch (err: any) {
-    res.status(500).json({ error: String(err?.message ?? err) });
-  }
-});
-
-yardRouter.get('/yard/push-debug', async (req, res) => {
-  const keyJson = env.firebaseKey;
-  if (!keyJson) return res.json({ ok: false, error: 'FIREBASE_KEY не задан' });
-  try {
-    const key = JSON.parse(keyJson);
-    const hasEmail = !!key.client_email;
-    const hasKey = !!key.private_key;
-    res.json({ ok: true, hasEmail, hasKey, email: key.client_email?.slice(0, 30) });
-  } catch (err: any) {
-    res.json({ ok: false, error: 'JSON не парсится', details: String(err?.message ?? err) });
-  }
-});
-
 /** Статус заявки по телефону — "none", если заявки нет вовсе. Только по этому номеру, ничего о чужих. */
-yardRouter.get('/yard/me', async (req, res) => {
+yardRouter.get('/yard/me', ownPhoneOnly, async (req, res) => {
   const normalizedPhone = normalizePhone(String(req.query.phone ?? ''));
   if (!normalizedPhone) return res.status(400).json({ error: 'Некорректный номер телефона' });
   try {
@@ -321,6 +258,7 @@ yardRouter.get('/yard/nearby', async (req, res) => {
         // долгота: телефона и прочих данных магазина в списке по-прежнему нет.
         lat: s.lat,
         lng: s.lng,
+        open: yardOpenNow(s as any),
         items: await previewItems(s.id),
       })),
     );
@@ -333,6 +271,7 @@ yardRouter.get('/yard/nearby', async (req, res) => {
 
 /** Полка одного магазина — только если точка клиента в радиусе этого магазина (radiusMeters). */
 yardRouter.get('/yard/shop/:id', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const point = parseLatLng(req.query.lat, req.query.lng);
   if (!point) return res.status(400).json({ error: 'Некорректные координаты' });
 
@@ -341,10 +280,23 @@ yardRouter.get('/yard/shop/:id', async (req, res) => {
     if (!shop || !yardShopIsLive(shop)) return res.status(404).json({ error: 'Двор не найден' });
     // Радиус проверяется в списке nearby. Здесь открываем полку.
     const items = await prisma.yardItem.findMany({ where: { shopId: shop.id, active: true, archived: false }, orderBy: { id: 'asc' } });
+    // Подписан ли этот покупатель: без входа или со старым токеном просто «нет».
+    const phone = await customerFromToken(req.header('authorization')).catch(() => null);
+    const [followers, mine] = await Promise.all([
+      prisma.yardFollow.count({ where: { shopId: shop.id } }),
+      phone ? prisma.yardFollow.findUnique({ where: { shopId_phone: { shopId: shop.id, phone } } }) : null,
+    ]);
     res.json({
       id: shop.id,
       name: shop.name,
       photo: shop.photo,
+      open: yardOpenNow(shop),
+      hoursFrom: shop.hoursFrom ?? null,
+      hoursTo: shop.hoursTo ?? null,
+      followers,
+      follow: mine?.level ?? null,
+      distance: Math.round(yardDistanceMeters(point.lat, point.lng, shop.lat, shop.lng)),
+      radiusMeters: yardShopRadius(shop),
       bannerUrl: shop.bannerUrl ?? null,
       videoUrl: shop.videoUrl ?? null,
       tickerText: shop.tickerText ?? null,
@@ -392,7 +344,7 @@ function cleanAddressPart(v: string | null | undefined): string | null | undefin
  * Телефон магазина в ответ не кладём. У покупателя кнопки отмены нет —
  * эндпоинта на отмену заказа в этом файле намеренно нет.
  */
-yardRouter.post('/yard/orders', async (req, res) => {
+yardRouter.post('/yard/orders', ownPhoneOnly, ownBuyerOnly, async (req, res) => {
   // Каждая попытка оформить заказ оставляет след в логах: раньше сбой был тихим и «заказа нет» нельзя было объяснить.
   const reject = (status: number, reason: string, extra: Record<string, unknown> = {}) => {
     logger.warn({ status, reason, ...extra }, '[Yard] POST /yard/orders отклонён');
@@ -410,6 +362,7 @@ yardRouter.post('/yard/orders', async (req, res) => {
   try {
     const shop = await prisma.yardShop.findUnique({ where: { id: parsed.data.shopId } });
     if (!shop || !yardShopIsLive(shop)) return res.status(reject(404, 'двор не найден или не активен', { shopId: parsed.data.shopId })).json({ error: 'Двор не найден' });
+    if (!yardOpenNow(shop)) return res.status(reject(409, 'магазин закрыт', { shopId: shop.id })).json({ error: 'Магазин сейчас закрыт' });
     // Точка покупателя 0,0 — приложение не знает местоположение (геолокация выключена): заказ не
     // отклоняем и расстояние не считаем. Реальная точка вне радиуса магазина по-прежнему отклоняется.
     const pointUnknown = parsed.data.lat === 0 && parsed.data.lng === 0;
@@ -486,7 +439,7 @@ function toBuyerOrderDto(order: any) {
 }
 
 /** Заказы покупателя — только его собственные, по телефону. Чужой номер чужой полки не видит. */
-yardRouter.get('/yard/orders', async (req, res) => {
+yardRouter.get('/yard/orders', ownPhoneOnly, async (req, res) => {
   const normalizedPhone = normalizePhone(String(req.query.phone ?? ''));
   if (!normalizedPhone) return res.status(400).json({ error: 'Некорректный номер телефона' });
 
@@ -521,7 +474,7 @@ const orderAddressSchema = z.object({
  * этаж, квартира, домофон). Только покупатель этого заказа и только пока заказ не закрыт.
  * Меняются лишь присланные поля; пустая строка очищает поле.
  */
-yardRouter.post('/yard/order-address', async (req, res) => {
+yardRouter.post('/yard/order-address', ownPhoneOnly, async (req, res) => {
   const parsed = orderAddressSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   const phone = normalizePhone(parsed.data.phone);
@@ -587,7 +540,7 @@ function toOrderDetailDto(order: any, role: 'buyer' | 'seller') {
   };
 }
 
-yardRouter.get('/yard/orders/:id', async (req, res) => {
+yardRouter.get('/yard/orders/:id', ownPhoneOnly, async (req, res) => {
   const phone = normalizePhone(String(req.query.phone ?? ''));
   if (!phone) return res.status(400).json({ error: 'Некорректный номер телефона' });
   try {
@@ -619,7 +572,7 @@ async function resolveYardParty(orderId: string, phone: string): Promise<'buyer'
 const receiptSchema = z.object({ phone: z.string().min(1), imageUrl: z.string().url() });
 
 /** Скрин чека в чат заказа — от любой из двух сторон, чужой номер отклоняем. */
-yardRouter.post('/yard/orders/:id/receipt', async (req, res) => {
+yardRouter.post('/yard/orders/:id/receipt', ownPhoneOnly, async (req, res) => {
   const parsed = receiptSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   try {
@@ -638,7 +591,7 @@ yardRouter.post('/yard/orders/:id/receipt', async (req, res) => {
 const messageSchema = z.object({ phone: z.string().min(1), text: z.string().min(1).max(1000) });
 
 /** Сообщение в чат заказа — чат только внутри заказа, не публично. */
-yardRouter.post('/yard/orders/:id/message', async (req, res) => {
+yardRouter.post('/yard/orders/:id/message', ownPhoneOnly, async (req, res) => {
   const parsed = messageSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   try {
@@ -677,14 +630,14 @@ const shopMessageSchema = z.object({
  * действует). Продавец отвечает только в ветку, где клиент уже писал первым —
  * по этому методу нельзя написать на произвольный номер.
  */
-yardRouter.post('/yard/shops/:id/messages', async (req, res) => {
+yardRouter.post('/yard/shops/:id/messages', ownPhoneOnly, async (req, res) => {
   const parsed = shopMessageSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   if (parsed.data.shopId !== req.params.id) return res.status(400).json({ error: 'shopId в теле не совпадает с адресом' });
 
   const buyerPhone = normalizePhone(parsed.data.buyerPhone);
   if (!buyerPhone) return res.status(400).json({ error: 'Некорректный номер клиента' });
-  const senderPhone = parsed.data.phone ? normalizePhone(parsed.data.phone) : buyerPhone;
+  const senderPhone = ownPhoneOf(req);
   if (!senderPhone) return res.status(400).json({ error: 'Некорректный номер отправителя' });
   const text = parsed.data.text?.trim() || null;
   const imageUrl = parsed.data.imageUrl ?? null;
@@ -730,7 +683,7 @@ yardRouter.post('/yard/shops/:id/messages', async (req, res) => {
  * входящие своего магазина: всю переписку или одну ветку, если указан
  * ?buyerPhone=. Чужой магазин и чужие ветки — 403.
  */
-yardRouter.get('/yard/shops/:id/messages', async (req, res) => {
+yardRouter.get('/yard/shops/:id/messages', ownPhoneOnly, async (req, res) => {
   const reader = normalizePhone(String(req.query.phone ?? ''));
   if (!reader) return res.status(400).json({ error: 'Укажите свой номер телефона (phone)' });
   const buyerQuery = req.query.buyerPhone ? normalizePhone(String(req.query.buyerPhone)) : null;
@@ -779,31 +732,27 @@ yardRouter.get('/yard/shops/:id/messages', async (req, res) => {
  * Профиль магазина двора из кабинета продавца: фото (аватар), название, номер Kaspi.
  * Раньше приложение хранило их в старом бэкенде Rork — после переезда эти адреса
  * отвечали 404 («Cannot POST /api/shop/yard/shop-photo»). Теперь — в YardShop.
- * Владелец — по телефону (как /yard/mine/*). Фото и название старые версии приложения
- * шлют без телефона — принимаем (видно в логе); номер Kaspi — только с телефоном владельца.
+ * Владельца узнаём по токену входа. Фото и название меняются сразу, номер Kaspi ждёт «Одобрить».
  */
 const shopProfileSchema = z.object({
   shopId: z.string().min(1).max(64),
   phone: z.string().max(32).optional(),
 });
 
-async function shopForProfileEdit(body: unknown, needPhone: boolean): Promise<{ shop?: any; status?: number; error?: string }> {
-  const parsed = shopProfileSchema.safeParse(body);
+async function shopForProfileEdit(req: Request): Promise<{ shop?: any; status?: number; error?: string }> {
+  const parsed = shopProfileSchema.safeParse(req.body);
   if (!parsed.success) return { status: 400, error: 'Неверные данные' };
   const shop = await prisma.yardShop.findUnique({ where: { id: parsed.data.shopId } });
   if (!shop) return { status: 404, error: 'Магазин не найден' };
-  const phone = parsed.data.phone ? normalizePhone(parsed.data.phone) : null;
-  if (phone && phone !== shop.phone) return { status: 403, error: 'Это не ваш магазин' };
-  if (!phone && needPhone) return { status: 403, error: 'Нужен телефон владельца — обновите приложение' };
-  if (!phone) logger.info({ shopId: shop.id }, '[Yard] профиль магазина без телефона (старое приложение)');
+  if (shop.phone !== ownPhoneOf(req)) return { status: 403, error: 'Это не ваш магазин' };
   return { shop };
 }
 
-yardRouter.post('/yard/shop-photo', async (req, res) => {
+yardRouter.post('/yard/shop-photo', ownPhoneOnly, async (req, res) => {
   const photo = typeof req.body?.photo === 'string' ? req.body.photo.trim() : '';
   if (photo && !/^https:\/\/\S+$/i.test(photo)) return res.status(400).json({ error: 'Нужна ссылка https на фото' });
   try {
-    const r = await shopForProfileEdit(req.body, false);
+    const r = await shopForProfileEdit(req);
     if (!r.shop) return res.status(r.status!).json({ error: r.error });
     await prisma.yardShop.update({ where: { id: r.shop.id }, data: { photo: photo || null } });
     res.json({ ok: true, photo: photo || null });
@@ -813,11 +762,11 @@ yardRouter.post('/yard/shop-photo', async (req, res) => {
   }
 });
 
-yardRouter.post('/yard/shop-name', async (req, res) => {
+yardRouter.post('/yard/shop-name', ownPhoneOnly, async (req, res) => {
   const name = typeof req.body?.name === 'string' ? req.body.name.trim().replace(/\s+/g, ' ') : '';
   if (name.length < 2 || name.length > 60) return res.status(400).json({ error: 'Название — от 2 до 60 символов' });
   try {
-    const r = await shopForProfileEdit(req.body, false);
+    const r = await shopForProfileEdit(req);
     if (!r.shop) return res.status(r.status!).json({ error: r.error });
     await prisma.yardShop.update({ where: { id: r.shop.id }, data: { name } });
     res.json({ ok: true, name });
@@ -827,18 +776,22 @@ yardRouter.post('/yard/shop-name', async (req, res) => {
   }
 });
 
-yardRouter.post('/yard/shop-kaspi', async (req, res) => {
+yardRouter.post('/yard/shop-kaspi', ownPhoneOnly, async (req, res) => {
   const kaspi = normalizePhone(String(req.body?.kaspi ?? ''));
   const clean = (v: unknown) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, 40) : '');
   if (!kaspi) return res.status(400).json({ error: 'Номер Kaspi — телефон, например +7 777 123 45 67' });
   try {
-    const r = await shopForProfileEdit(req.body, true);
+    const r = await shopForProfileEdit(req);
     if (!r.shop) return res.status(r.status!).json({ error: r.error });
-    await prisma.yardShop.update({
-      where: { id: r.shop.id },
-      data: { kaspi, payeeName: clean(req.body?.payeeName) || null, payeeSurname: clean(req.body?.payeeSurname) || null },
-    });
-    res.json({ ok: true, kaspi });
+    const set: Record<string, string> = {};
+    if (kaspi !== r.shop.kaspi) set.kaspi = kaspi;
+    const payeeName = clean(req.body?.payeeName), payeeSurname = clean(req.body?.payeeSurname);
+    if (payeeName && payeeName !== r.shop.payeeName) set.payeeName = payeeName;
+    if (payeeSurname && payeeSurname !== r.shop.payeeSurname) set.payeeSurname = payeeSurname;
+    if (!Object.keys(set).length) return res.json({ ok: true, sent: false, pending: pendingForOwner(r.shop) });
+    const saved = await prisma.yardShop.update({ where: { id: r.shop.id }, data: { pendingChanges: mergePending(r.shop, set) as any } });
+    await announce('yard', saved as any);
+    res.json({ ok: true, sent: true, pending: pendingForOwner(saved as any) });
   } catch (err: any) {
     logger.error({ err }, '[Yard] POST /yard/shop-kaspi упал');
     res.status(500).json({ error: 'Не удалось сохранить номер Kaspi' });
@@ -865,7 +818,7 @@ yardRouter.get('/yard/shop-names', async (_req, res) => {
   res.json({ names: Object.fromEntries((rows as any[]).map((r) => [r.id, r.name])) });
 });
 
-yardRouter.get('/yard/mine', async (req, res) => {
+yardRouter.get('/yard/mine', ownPhoneOnly, async (req, res) => {
   const normalizedPhone = normalizePhone(String(req.query.phone ?? ''));
   if (!normalizedPhone) return res.status(400).json({ error: 'Некорректный номер телефона' });
 
@@ -873,13 +826,22 @@ yardRouter.get('/yard/mine', async (req, res) => {
     const shop = await prisma.yardShop.findUnique({ where: { phone: normalizedPhone } });
     if (!shop) return res.json({ shop: null, items: [], orders: [] });
 
+    const [followers, news] = await Promise.all([
+      prisma.yardFollow.count({ where: { shopId: shop.id } }),
+      prisma.yardNews.findMany({ where: { shopId: shop.id, hidden: false }, orderBy: { createdAt: 'desc' }, take: NEWS_PAGE }),
+    ]);
+    const { pendingChanges: _pending, newsPushAt: _pushed, ...shopView } = shop as any;
     const [items, orders] = await Promise.all([
       prisma.yardItem.findMany({ where: { shopId: shop.id }, orderBy: { id: 'asc' } }),
       prisma.yardOrder.findMany({ where: { shopId: shop.id }, include: { items: true }, orderBy: { createdAt: 'desc' } }),
     ]);
 
     res.json({
-      shop,
+      shop: { ...shopView, open: yardOpenNow(shop) },
+      followers,
+      news: news.map(newsView),
+      canNotify: canNotifyToday(shop),
+      pending: pendingForOwner(shop as any),
       items,
       orders: orders.map((o: any) => {
         // Накладная: адрес, подъезд, этаж, квартира, домофон и расстояние — сразу после «Оплачено».
@@ -921,12 +883,16 @@ const httpUrl = z
   .nullable()
   .optional();
 
+const hour = z.string().trim().regex(/^(([01]\d|2[0-3]):[0-5]\d)?$/, 'Время в формате 08:00').nullable().optional();
 const mineSettingsSchema = z.object({
   phone: z.string().min(1),
   radiusMeters: z.number().refine((v) => (YARD_RADIUS_OPTIONS as readonly number[]).includes(v), `Радиус: ${YARD_RADIUS_OPTIONS.join(', ')} м`).optional(),
   bannerUrl: httpUrl,
   videoUrl: httpUrl,
   tickerText: z.string().trim().max(300).nullable().optional(),
+  closedNow: z.boolean().optional(),
+  hoursFrom: hour,
+  hoursTo: hour,
 });
 
 /**
@@ -935,7 +901,7 @@ const mineSettingsSchema = z.object({
  * одобрения. Меняется лишь то, что прислали; '' или null очищают баннер/видео/
  * строку (радиус очистить нельзя — он всегда один из четырёх).
  */
-yardRouter.post('/yard/mine/settings', async (req, res) => {
+yardRouter.post('/yard/mine/settings', ownPhoneOnly, async (req, res) => {
   const parsed = mineSettingsSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   const normalizedPhone = normalizePhone(parsed.data.phone);
@@ -949,7 +915,8 @@ yardRouter.post('/yard/mine/settings', async (req, res) => {
     const blank = (v: string | null | undefined) => (v === undefined ? undefined : v === null || v.trim() === '' ? null : v.trim());
     const data: Record<string, unknown> = {};
     if (fields.radiusMeters !== undefined) data.radiusMeters = fields.radiusMeters;
-    for (const k of ['bannerUrl', 'videoUrl', 'tickerText'] as const) {
+    if (fields.closedNow !== undefined) data.closedNow = fields.closedNow;
+    for (const k of ['bannerUrl', 'videoUrl', 'tickerText', 'hoursFrom', 'hoursTo'] as const) {
       const v = blank(fields[k]);
       if (v !== undefined) data[k] = v;
     }
@@ -960,6 +927,10 @@ yardRouter.post('/yard/mine/settings', async (req, res) => {
       bannerUrl: updated.bannerUrl ?? null,
       videoUrl: updated.videoUrl ?? null,
       tickerText: updated.tickerText ?? null,
+      closedNow: !!updated.closedNow,
+      hoursFrom: updated.hoursFrom ?? null,
+      hoursTo: updated.hoursTo ?? null,
+      open: yardOpenNow(updated),
     });
   } catch (err: any) {
     logger.error({ err }, '[Yard] POST /yard/mine/settings упал');
@@ -986,7 +957,7 @@ const mineItemSchema = z.object({
  * До одобрения товары грузить нельзя — 404 по тому же принципу, что и у
  * курьера до одобрения заявки.
  */
-yardRouter.post('/yard/mine/items', async (req, res) => {
+yardRouter.post('/yard/mine/items', ownPhoneOnly, async (req, res) => {
   const parsed = mineItemSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   const normalizedPhone = normalizePhone(parsed.data.phone);
@@ -1040,7 +1011,7 @@ async function requireYardShopOwner(
 }
 
 /** «Оплата есть/нет» — только продавец своего заказа. Полка списывается ТОЛЬКО по «Оплата есть». */
-yardRouter.post('/yard/orders/:id/payment', async (req, res) => {
+yardRouter.post('/yard/orders/:id/payment', ownPhoneOnly, async (req, res) => {
   const parsed = paymentSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   try {
@@ -1062,7 +1033,7 @@ const phoneOnlySchema = z.object({ phone: z.string().min(1) });
  * остаётся для прежнего вызова с ok). Повторное нажатие — не ошибка. Покупателю уходит
  * «✅ Оплачено» в чат магазина и пуш: зелёный блок «Оплачено, ожидайте 15–25 минут» строится по нему.
  */
-yardRouter.post('/yard/orders/:id/paid', async (req, res) => {
+yardRouter.post('/yard/orders/:id/paid', ownPhoneOnly, async (req, res) => {
   const parsed = z.object({ phone: z.string().min(1) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   try {
@@ -1093,7 +1064,7 @@ yardRouter.post('/yard/orders/:id/paid', async (req, res) => {
 });
 
 /** «Оплаты нет» — гасит заказ, остаток полки не трогает. Повтор — не ошибка. */
-yardRouter.post('/yard/orders/:id/reject', async (req, res) => {
+yardRouter.post('/yard/orders/:id/reject', ownPhoneOnly, async (req, res) => {
   const parsed = z.object({ phone: z.string().min(1) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   try {
@@ -1110,7 +1081,7 @@ yardRouter.post('/yard/orders/:id/reject', async (req, res) => {
 });
 
 /** «Принял» — только продавец, только из paid. Дальше телефон покупателя виден. */
-yardRouter.post('/yard/orders/:id/accept', async (req, res) => {
+yardRouter.post('/yard/orders/:id/accept', ownPhoneOnly, async (req, res) => {
   const parsed = phoneOnlySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   try {
@@ -1128,7 +1099,7 @@ yardRouter.post('/yard/orders/:id/accept', async (req, res) => {
 const closeSchema = z.object({ phone: z.string().min(1), status: z.enum(['done', 'not_picked', 'out_of_stock']) });
 
 /** Закрытие — done | not_picked | out_of_stock. Последние два возвращают остаток на полку. */
-yardRouter.post('/yard/orders/:id/close', async (req, res) => {
+yardRouter.post('/yard/orders/:id/close', ownPhoneOnly, async (req, res) => {
   const parsed = closeSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
   try {
@@ -1140,5 +1111,80 @@ yardRouter.post('/yard/orders/:id/close', async (req, res) => {
     if (err instanceof YardTransitionError) return res.status(err.status).json({ error: err.message });
     logger.error({ err }, '[Yard] POST /yard/orders/:id/close упал');
     res.status(500).json({ error: 'Не удалось закрыть заказ', details: String(err?.message ?? err) });
+  }
+});
+
+// =====================================================================
+// Подписка и новости. Уведомление получают только подписчики этого магазина.
+// =====================================================================
+
+/** Новости магазина — видны всем, кто открыл страницу. */
+yardRouter.get('/yard/shop/:id/news', async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    const shop = await prisma.yardShop.findUnique({ where: { id: req.params.id } });
+    if (!shop || !yardShopIsLive(shop)) return res.status(404).json({ error: 'Двор не найден' });
+    const rows = await prisma.yardNews.findMany({ where: { shopId: shop.id, hidden: false }, orderBy: { createdAt: 'desc' }, take: NEWS_PAGE });
+    res.json(rows.map((n: any) => { const { notified: _n, ...v } = newsView(n); return v; }));
+  } catch (err: any) {
+    logger.error({ err }, '[Yard] GET /yard/shop/:id/news упал');
+    res.status(500).json({ error: 'Не удалось получить новости' });
+  }
+});
+
+/** Подписаться, сменить громкость или отписаться (level: null). */
+yardRouter.post('/yard/shop/:id/follow', ownPhoneOnly, async (req, res) => {
+  const parsed = z.object({ level: z.enum(FOLLOW_LEVELS).nullable() }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Неверные данные' });
+  const phone = ownPhoneOf(req), level = parsed.data.level;
+  try {
+    const shop = await prisma.yardShop.findUnique({ where: { id: req.params.id } });
+    if (!shop) return res.status(404).json({ error: 'Двор не найден' });
+    if (level === null) await prisma.yardFollow.deleteMany({ where: { shopId: shop.id, phone } });
+    else {
+      if (!yardShopIsLive(shop)) return res.status(404).json({ error: 'Двор не найден' });
+      if (shop.phone === phone) return res.status(409).json({ error: 'Это ваш магазин' });
+      await prisma.yardFollow.upsert({ where: { shopId_phone: { shopId: shop.id, phone } }, update: { level }, create: { shopId: shop.id, phone, level } });
+    }
+    res.json({ follow: level, followers: await prisma.yardFollow.count({ where: { shopId: shop.id } }) });
+  } catch (err: any) {
+    logger.error({ err }, '[Yard] POST /yard/shop/:id/follow упал');
+    res.status(500).json({ error: 'Не удалось сохранить подписку' });
+  }
+});
+
+const newsSchema = z.object({
+  title: z.string().trim().min(2, 'Напишите новость').max(60),
+  body: z.string().trim().max(300).optional(),
+  photo: z.string().trim().refine((v) => v === '' || isOwnMedia(v), 'Загрузите фото через приложение').optional(),
+  notify: z.boolean(),
+});
+
+/** Новость магазина. notify — ещё и уведомить подписчиков (раз в день, с 21:00 до 8:00 без звука). */
+yardRouter.post('/yard/mine/news', ownPhoneOnly, async (req, res) => {
+  const parsed = newsSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Неверные данные' });
+  try {
+    const shop = await prisma.yardShop.findUnique({ where: { phone: ownPhoneOf(req) } });
+    if (!shop) return res.status(404).json({ error: 'Магазин не найден' });
+    if (!yardShopIsLive(shop)) return res.status(409).json({ error: 'Подписка магазина не оплачена: покупатели его не видят' });
+    const r = await publishNews(shop, parsed.data);
+    if ('error' in r) return res.status(429).json({ error: r.error });
+    res.status(201).json(r);
+  } catch (err: any) {
+    logger.error({ err }, '[Yard] POST /yard/mine/news упал');
+    res.status(500).json({ error: 'Не удалось опубликовать новость' });
+  }
+});
+
+yardRouter.post('/yard/mine/news/:id/hide', ownPhoneOnly, async (req, res) => {
+  try {
+    const shop = await prisma.yardShop.findUnique({ where: { phone: ownPhoneOf(req) } });
+    const done = shop ? await prisma.yardNews.updateMany({ where: { id: req.params.id, shopId: shop.id }, data: { hidden: true } }) : { count: 0 };
+    if (!done.count) return res.status(404).json({ error: 'Новость не найдена' });
+    res.json({ ok: true });
+  } catch (err: any) {
+    logger.error({ err }, '[Yard] скрыть новость не удалось');
+    res.status(500).json({ error: 'Не удалось убрать новость' });
   }
 });

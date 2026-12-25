@@ -15,7 +15,7 @@ import { sendBroadcast } from './pushBroadcast.service';
  *  • Телефон, ИИН, код и процент отсюда не меняются.
  * Номер карты и ИИН наружу отдаём только скрытыми (последние 4 цифры).
  */
-export type CabinetKind = 'courier' | 'creator';
+export type CabinetKind = 'courier' | 'creator' | 'yard';
 type Dict = Record<string, unknown>;
 export interface PendingChanges { at: string; set: Record<string, string> }
 export interface ChangeItem { key: string; label: string; from: string; to: string; photo?: boolean }
@@ -60,6 +60,9 @@ export function describeChanges(row: Dict, pending: PendingChanges | null, full 
   const s = pending.set, out: ChangeItem[] = [];
   const req = (type: unknown, value: unknown) => (full && t(value) ? `${type === 'card' ? 'Карта' : 'Kaspi'} ${t(value)}` : requisitesView(type, value));
   if (s.requisitesValue) out.push({ key: 'requisites', label: 'Реквизиты', from: req(row.requisitesType, row.requisitesValue) || 'не указаны', to: req(s.requisitesType, s.requisitesValue) });
+  if (s.kaspi) out.push({ key: 'requisites', label: 'Kaspi для оплаты', from: full ? t(row.kaspi) || 'не указан' : maskTail(t(row.kaspi)) || 'не указан', to: full ? s.kaspi : maskTail(s.kaspi) });
+  const payee = `${s.payeeName ?? ''} ${s.payeeSurname ?? ''}`.trim();
+  if (payee) out.push({ key: 'payee', label: 'Получатель', from: `${t(row.payeeName)} ${t(row.payeeSurname)}`.trim() || 'не указан', to: payee });
   if (s.name) out.push({ key: 'name', label: 'Имя', from: t(row.name), to: s.name });
   if (s.regAddress) out.push({ key: 'regAddress', label: 'Адрес прописки', from: splitAddress(t(row.address)).reg, to: s.regAddress });
   if (s.idPhotoUrl) out.push({ key: 'idPhotoUrl', label: 'Фото удостоверения', from: full ? t(row.idPhotoUrl) : 'прежнее', to: full ? s.idPhotoUrl : 'новое', photo: true });
@@ -67,7 +70,7 @@ export function describeChanges(row: Dict, pending: PendingChanges | null, full 
   return out;
 }
 
-const pendingForOwner = (row: Dict) => {
+export const pendingForOwner = (row: Dict) => {
   const p = readPending(row.pendingChanges);
   return p ? { at: p.at, fields: describeChanges(row, p).map((i) => i.label) } : null;
 };
@@ -105,7 +108,7 @@ function withRequisites(raw: string | undefined, row: Dict, set: Record<string, 
 }
 
 /** Новый запрос дополняет прежний, ещё не решённый: иначе смена фото стёрла бы ждущую карту. */
-function mergePending(row: Dict, set: Record<string, string>): PendingChanges | null {
+export function mergePending(row: Dict, set: Record<string, string>): PendingChanges | null {
   if (!Object.keys(set).length) return readPending(row.pendingChanges);
   return { at: new Date().toISOString(), set: { ...(readPending(row.pendingChanges)?.set ?? {}), ...set } };
 }
@@ -170,28 +173,28 @@ async function pushOwner(phone: string, title: string, body: string, kind: Cabin
 }
 
 /** Владельцу — Telegram (без номеров карт), хозяину кабинета — пуш «ваши данные хотят изменить». */
-async function announce(kind: CabinetKind, row: Dict) {
+export async function announce(kind: CabinetKind, row: Dict) {
   const items = describeChanges(row, readPending(row.pendingChanges)), money = items.some((i) => i.key === 'requisites');
-  const who = kind === 'courier' ? 'Курьер' : 'Креатор', what = items.map((i) => (i.photo ? i.label : `${i.label}: ${i.from} → ${i.to}`)).join('\n');
+  const who = { courier: 'Курьер', creator: 'Креатор', yard: 'Магазин «Двора»' }[kind], what = items.map((i) => (i.photo ? i.label : `${i.label}: ${i.from} → ${i.to}`)).join('\n');
   await Promise.all([
-    sendTelegramAdminText(`🔐 ${who} ${t(row.name)} хочет изменить данные\n${what}\n\nПока работают прежние.${money ? ' Перед одобрением позвоните ему.' : ''}\nАдминка → Курьеры и креаторы`).catch(() => 0),
+    sendTelegramAdminText(`🔐 ${who} ${t(row.name)} хочет изменить данные\n${what}\n\nПока работают прежние.${money ? ' Перед одобрением позвоните ему.' : ''}\nАдминка → Курьеры и креаторы, блок «Изменения данных на проверке»`).catch(() => 0),
     pushOwner(t(row.phone), money ? 'Меняются реквизиты' : 'Меняются ваши данные', 'Запрос отправлен на проверку. Если это не вы, сразу напишите в поддержку My Market.', kind),
   ]);
 }
 
 /** Все запросы, которые ждут решения, — для админки. */
 export async function pendingList() {
-  const [couriers, creators] = await Promise.all([prisma.courier.findMany(), prisma.creator.findMany()]);
+  const [couriers, creators, shops] = await Promise.all([prisma.courier.findMany(), prisma.creator.findMany(), prisma.yardShop.findMany({})]);
   const pack = (kind: CabinetKind, rows: unknown[]) => (rows as Dict[]).flatMap((r) => {
     const p = readPending(r.pendingChanges);
     return p ? [{ kind, id: t(r.id), name: t(r.name), phone: t(r.phone), at: p.at, items: describeChanges(r, p, true) }] : [];
   });
-  return [...pack('courier', couriers), ...pack('creator', creators)].sort((a, b) => a.at.localeCompare(b.at));
+  return [...pack('courier', couriers), ...pack('creator', creators), ...pack('yard', shops)].sort((a, b) => a.at.localeCompare(b.at));
 }
 
 /** «Одобрить» / «Отклонить». at — какой запрос видел админ: если его с тех пор изменили, просим посмотреть заново. */
 export async function decideChanges(kind: CabinetKind, id: string, at: string, approve: boolean) {
-  const table = (kind === 'courier' ? prisma.courier : prisma.creator) as any;
+  const table = (kind === 'courier' ? prisma.courier : kind === 'creator' ? prisma.creator : prisma.yardShop) as any;
   const row: Dict | null = await table.findUnique({ where: { id } });
   if (!row) throw new CabinetError('Не найден', 404);
   const p = readPending(row.pendingChanges);
@@ -199,7 +202,7 @@ export async function decideChanges(kind: CabinetKind, id: string, at: string, a
   if (p.at !== at) throw new CabinetError('Данные только что изменили ещё раз. Обновите страницу и проверьте заново', 409);
   const { regAddress, ...rest } = p.set, data: Dict = {};
   if (approve) {
-    const allowed = kind === 'courier' ? ['name', 'requisitesType', 'requisitesValue', 'idPhotoUrl', 'facePhotoUrl'] : ['name', 'requisitesType', 'requisitesValue'];
+    const allowed = kind === 'yard' ? ['kaspi', 'payeeName', 'payeeSurname'] : kind === 'courier' ? ['name', 'requisitesType', 'requisitesValue', 'idPhotoUrl', 'facePhotoUrl'] : ['name', 'requisitesType', 'requisitesValue'];
     for (const k of allowed) if (rest[k]) data[k] = rest[k];
     if (kind === 'courier' && regAddress) data.address = joinAddress(regAddress, splitAddress(t(row.address)).actual);
   }
