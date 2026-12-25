@@ -21,7 +21,7 @@ export const DEFAULT_MODEL = 'claude-haiku-4-5-20251001';
 const norm = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
 // Грубый «стемминг»: режем окончание, чтобы «платья» находило «платье».
 const stem = (w: string) => (w.length > 5 ? w.slice(0, -2) : w.length > 3 ? w.slice(0, -1) : w);
-const tokens = (s: string) => norm(s).split(/[^a-zа-я0-9]+/).filter((w) => w.length >= 2).map(stem);
+export const tokens = (s: string) => norm(s).split(/[^a-zа-я0-9]+/).filter((w) => w.length >= 2).map(stem);
 
 /** Ранжирование каталога по запросу (чистая функция — легко тестировать). */
 export function rankProducts(items: CatalogItem[], query: string, limit = 8): CatalogItem[] {

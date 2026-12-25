@@ -12,6 +12,7 @@ import { logger } from '../utils/logger';
 import { markShopOrderAsPaid, normalizePhone, notifyWowActivated } from './shop.routes';
 import { importOzonToMyMarket } from '../services/ozonToMyMarket.service';
 import { getWowSettings, membershipSavings, effectiveStatus, addOneMonth, wowPriceOf, normalizeWowPercent, pushToCustomer, WOW_MIN_PERCENT, WOW_MAX_PERCENT } from '../services/wow.service';
+import { demandReport } from '../services/demand.service';
 import { getSearchAnalytics, getConversionAnalytics, getSeasonalityAnalytics } from '../services/shopAnalytics.service';
 import { getGeoAnalytics } from '../services/shopGeo.service';
 import { generateAreaWaybillsPdf, generateWaybillPdf, WaybillOrderItem } from '../services/waybill.service';
@@ -1804,6 +1805,18 @@ shopAdminRouter.get('/overview/funnel', async (req, res) => {
     const status = Number(err?.status) || 500;
     if (status >= 500) logger.error({ err }, '[Shop Admin] GET /overview/funnel упал');
     res.status(status).json({ error: status >= 500 ? 'Не удалось посчитать воронку' : String(err?.message ?? err) });
+  }
+});
+
+/** «Что хотят покупатели»: поиск, Баурсак и фото вместе, с городами. */
+shopAdminRouter.get('/overview/demand', async (req, res) => {
+  try {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await demandReport(String(req.query.from ?? ''), String(req.query.to ?? '')));
+  } catch (err: any) {
+    const status = Number(err?.status) || 500;
+    if (status >= 500) logger.error({ err }, '[Shop Admin] GET /overview/demand упал');
+    res.status(status).json({ error: status >= 500 ? 'Не удалось собрать запросы' : String(err?.message ?? err) });
   }
 });
 
