@@ -5831,8 +5831,8 @@ function renderMyMarketSearchAnalytics() {
   const activeQuery = stillVisible ? myMarketSelectedSearchQuery : filtered[0].query;
 
   tbody.innerHTML = filtered.map((r) => `
-    <tr data-query="${r.query.replace(/"/g, '&quot;')}" class="${r.query === activeQuery ? 'is-selected-row' : ''}" style="cursor:pointer">
-      <td class="name-cell">${r.query}</td>
+    <tr data-query="${mmEsc(r.query)}" class="${r.query === activeQuery ? 'is-selected-row' : ''}" style="cursor:pointer">
+      <td class="name-cell">${mmEsc(r.query)}</td>
       <td class="num">${fmt.format(r.searchCount)}</td>
       <td class="num">${fmt.format(r.uniquePeople)}</td>
       <td class="num">${fmt.format(r.orderedAfterSearch)}</td>
@@ -5899,7 +5899,7 @@ async function loadMyMarketAnalyticsConversion() {
   }
   tbody.innerHTML = rows.map((r) => `
     <tr>
-      <td class="name-cell">${r.name}</td>
+      <td class="name-cell">${mmEsc(r.name)}</td>
       <td class="num">${fmt.format(r.views)}</td>
       <td class="num">${fmt.format(r.cart)}</td>
       <td class="num">${fmt.format(r.orders)}</td>

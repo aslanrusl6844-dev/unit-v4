@@ -4,6 +4,7 @@ import { logger } from '../utils/logger';
 import { SHOP_CATEGORIES } from '../config/shopCategories';
 import { supportRouter } from './support.routes';
 import { addStrike, answerPhoto, photoGate, phrase, preparePhoto } from '../services/assistantPhoto.service';
+import { cityFrom, recordChatAsk, saveAsk } from '../services/demand.service';
 import { MAX_AUDIO_BYTES, audioMime, transcribeAudio } from '../services/speechToText.service';
 import {
   ChatMessage, DEFAULT_MODEL, buildSystemPrompt, fallbackRelatedSkus, skusFromToolResult, missingProductSkus, diverseSample, extractSkus, loadCatalog, matchShowcases, rankProducts, runAssistant,
@@ -38,6 +39,12 @@ export function clientIp(req: { ip?: string; headers: Record<string, any> }): st
   // Последний адрес дописывает наш nginx, предыдущие мог прислать сам клиент.
   const fwd = String(req.headers['x-forwarded-for'] ?? '').split(',').pop()!.trim();
   return fwd || String(req.headers['x-real-ip'] ?? '').trim() || ip || 'x';
+}
+
+/** Телефоны одного оператора часто выходят с одного адреса, поэтому считаем по установке приложения. */
+function clientOf(req: express.Request): string {
+  const device = String(req.header('x-device-id') ?? '').replace(/[^\w-]/g, '').slice(0, 64);
+  return device.length >= 8 ? `d:${device}` : `ip:${clientIp(req)}`;
 }
 
 export function stripUiMarkers(text: string): string {
@@ -86,9 +93,7 @@ assistantRouter.post('/photo', async (req, res) => {
   if (!apiKey) return res.status(503).json({ error: 'Ассистент пока не подключён (нет ANTHROPIC_API_KEY)' });
   if (limited(clientIp(req))) return res.status(429).json({ error: 'Слишком часто, подождите минуту' });
   const lang = String(req.header('x-app-lang') ?? '').slice(0, 5).toLowerCase() || null;
-  // Телефоны одного оператора часто выходят с одного адреса, поэтому считаем по установке приложения.
-  const device = String(req.header('x-device-id') ?? '').replace(/[^\w-]/g, '').slice(0, 64);
-  const client = device.length >= 8 ? `d:${device}` : `ip:${clientIp(req)}`;
+  const client = clientOf(req);
   const gate = photoGate(client);
   const photo = gate === 'ok' ? await preparePhoto(req.body?.image) : null;
 
@@ -114,6 +119,10 @@ assistantRouter.post('/photo', async (req, res) => {
     if (a.verdict === 'explicit') addStrike(client);
     logger.info({ ms: Date.now() - t0, verdict: a.verdict, matches: a.matches.length }, 'assistant photo');
     finish(a.text, a.verdict, a.matches, a.note);
+    if (a.verdict === 'product' && a.product) {
+      const found = a.matches.some((m) => m.level === 'same') ? 'yes' : a.matches.length ? 'similar' : 'no';
+      await saveAsk({ source: 'photo', product: a.product, found, city: cityFrom(req.header('x-app-city')), client }).catch((err) => logger.warn({ err }, 'demand: фото не записано'));
+    }
   } catch (e: any) {
     if (!ac.signal.aborted) logger.error({ err: e }, 'assistant photo error');
     send('error', { message: 'Не получилось посмотреть фото, попробуйте ещё раз' });
@@ -165,6 +174,12 @@ assistantRouter.post('/', async (req, res) => {
     const cards = extractSkus(full).map((s) => bySku.get(s)).filter(Boolean).slice(0, 4);
     send('products', { items: cards });
     send('done', {});
+    res.end();
+    // Для «Что хотят покупатели»: покупатель ответ уже получил и этого не ждёт.
+    void recordChatAsk({
+      apiKey, questions: messages.filter((m) => m.role === 'user').map((m) => m.content), reply: stripUiMarkers(full).replace(/\{\{[^}]*\}\}/g, ''),
+      shown: cards.map((c) => c!.name), city: cityFrom(req.header('x-app-city')), client: clientOf(req),
+    });
   } catch (e: any) {
     logger.error({ err: e }, 'assistant error');
     send('error', { message: 'Ассистент временно недоступен, попробуйте ещё раз' });

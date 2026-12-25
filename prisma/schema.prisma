@@ -1709,3 +1709,18 @@ model ShopCustomerSession {
 
   @@index([phone])
 }
+
+// Что просили у Баурсака: по строке на товар. Ни переписки, ни снимков, ни телефонов здесь нет.
+model DemandAsk {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  source    String   // chat | photo
+  product   String   // «iPhone 17 Pro»
+  phrase    String?  // как спросили, без личных данных
+  found     String   // yes | similar | no
+  city      String?
+  client    String?  // хеш установки приложения: один человек не считается дважды подряд
+
+  @@index([createdAt])
+  @@index([client, createdAt])
+}

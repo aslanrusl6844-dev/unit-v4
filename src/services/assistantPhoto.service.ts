@@ -27,7 +27,7 @@ const matchSchema = z.object({ same: strs, similar: strs, reply: z.preprocess((v
 
 export type MatchLevel = 'same' | 'brand' | 'similar';
 export interface PhotoMatch { sku: string; level: MatchLevel }
-export interface PhotoAnswer { verdict: Verdict; text: string; matches: PhotoMatch[]; note: string }
+export interface PhotoAnswer { verdict: Verdict; text: string; matches: PhotoMatch[]; note: string; /** что на снимке, для статистики спроса */ product?: string }
 
 // ------------------------------------------------------------------ снимок
 
@@ -134,11 +134,11 @@ function parseJson(text: string): unknown {
   return JSON.parse(text.slice(a, b + 1));
 }
 
-interface CallOpts { apiKey: string; models: string[]; fetchImpl?: typeof fetch; signal?: AbortSignal }
+export interface CallOpts { apiKey: string; models: string[]; fetchImpl?: typeof fetch; signal?: AbortSignal }
 
 class ModelRefused extends Error {}
 
-async function callJson<T>(o: CallOpts, system: string, content: any[], schema: z.ZodType<T, any, any>, maxTokens: number): Promise<T> {
+export async function callJson<T>(o: CallOpts, system: string, content: any[], schema: z.ZodType<T, any, any>, maxTokens: number): Promise<T> {
   const f = o.fetchImpl ?? fetch;
   const models = [...o.models];
   let last = '';
@@ -250,5 +250,5 @@ export async function answerPhoto(opts: {
   rest.filter((x) => !x.brand).forEach((x) => push(x.s, 'similar'));
   const quick = r.quick.map((q) => clean(q).replace(/\|/g, ' ')).filter(Boolean).slice(0, 3);
   const text = [clean(r.reply), matches.map((m) => `{{${m.sku}}}`).join(' '), quick.length ? `[[${quick.join(' | ')}]]` : ''].filter(Boolean).join('\n');
-  return { verdict: 'product', text, matches, note: photoNote(seen) };
+  return { verdict: 'product', text, matches, note: photoNote(seen), product: (seen.name || [seen.brand, seen.kind, seen.color].filter(Boolean).join(' ')).slice(0, 60) };
 }
