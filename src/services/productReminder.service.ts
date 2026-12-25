@@ -216,6 +216,12 @@ export async function runCheck(): Promise<void> {
   if (again) { again = false; checkSoon(); }
 }
 
+/** Подстраховка раз в 5 минут: остаток мог измениться без админки (заказ отменён, синхронизация). Боевой сервер cron внутри процесса не запускает. */
+export function startReminderSweep(): void {
+  if (process.env.VERCEL || process.env.NODE_TEST_CONTEXT) return;
+  setInterval(() => { void runCheck(); }, 5 * 60_000).unref();
+}
+
 // ------------------------------------------------------------------ аналитика
 export interface ReminderRow { product: string; memory: string; maxPrice: { min: number; max: number } | null; people: number; waiting: number; cities: Array<{ city: string; count: number }>; sources: Array<{ source: string; count: number }>; since: string; notified: number; bought: number }
 /** Чего ждут: товар, память, цена, сколько людей и откуда. Имён и телефонов нет. */

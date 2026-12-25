@@ -1,7 +1,7 @@
 // test update 23.08
 // update 23.08-2
 import { remindersRouter } from './routes/reminders.routes';
-import { checkSoon } from './services/productReminder.service';
+import { checkSoon, startReminderSweep } from './services/productReminder.service';
 import { freeTile } from './services/freeMap.service';
 import { refreshServiceKeys } from './services/serviceKeys';
 import express from 'express';
@@ -189,6 +189,7 @@ app.get('/api/app-config', (_req, res) => {
   });
 });
 
+startReminderSweep();
 // Товар добавили, пополнили или подешевили — сразу сверяем с «Напомнить, когда появится».
 app.use('/api', (req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD' && /^\/(products|shop-admin|staff|wholesalers|sync|ozon-transfer|yard-admin|telegram-agent|repricer|shop\/yard\/mine)(\/|$)/.test(req.path)) {
