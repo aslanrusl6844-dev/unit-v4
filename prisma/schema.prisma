@@ -1726,7 +1726,7 @@ model ShopCustomerSession {
 model DemandAsk {
   id        String   @id @default(cuid())
   createdAt DateTime @default(now())
-  source    String   // chat | photo
+  source    String   // chat | voice | photo
   product   String   // «iPhone 17 Pro»
   phrase    String?  // как спросили, без личных данных
   found     String   // yes | similar | no
@@ -1735,6 +1735,48 @@ model DemandAsk {
 
   @@index([createdAt])
   @@index([client, createdAt])
+}
+
+// «Напомнить, когда появится»: чего ждёт покупатель. Убранное не стираем (removedAt) — оно нужно аналитике спроса.
+model ProductReminder {
+  id         String    @id @default(cuid())
+  createdAt  DateTime  @default(now())
+  phone      String
+  key        String    // одинаковые просьбы одного человека — одна строка
+  query      String    // «iPhone 17 Pro»
+  memory     String?   // «256»
+  maxPrice   Float?
+  without    String?   // слова, которых в названии быть не должно
+  productId  String?   // ждёт именно этот закончившийся товар
+  source     String    @default("search") // search | product | chat | voice | photo
+  lang       String?
+  city       String?
+  lat        Float?    // только для «Двора»: магазин должен быть рядом
+  lng        Float?
+  lastPushAt DateTime?
+  removedAt  DateTime?
+  hits       ProductReminderHit[]
+
+  @@unique([phone, key])
+  @@index([removedAt])
+}
+
+// Что подошло под напоминание. baseline — уже продавалось, когда просили: о таком не сообщаем.
+model ProductReminderHit {
+  id         String          @id @default(cuid())
+  createdAt  DateTime        @default(now())
+  reminderId String
+  reminder   ProductReminder @relation(fields: [reminderId], references: [id], onDelete: Cascade)
+  ref        String          // p:<товар> | y:<позиция «Двора»>
+  sku        String?
+  shopId     String?
+  name       String
+  price      Float
+  image      String?
+  baseline   Boolean         @default(false)
+  pushed     Boolean         @default(false)
+
+  @@unique([reminderId, ref])
 }
 
 // Подписка покупателя на магазин «Двора». level: all — со звуком, quiet — без звука, off — только в приложении.

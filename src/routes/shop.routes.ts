@@ -1,6 +1,7 @@
 import { planForCourier, MAX_STOPS } from '../services/courierRoute.service';
 import { mayCarryOwnOrder } from '../services/ownOrder';
 import { courierFormFromApp, courierFormProblem } from '../services/courierForm';
+import { cityFrom, saveAsk } from '../services/demand.service';
 import { ownPhoneOf, ownPhoneOnly } from '../middleware/ownPhone';
 import { CabinetError, courierProfileSchema, courierRegistered, courierView, parseRequisites, REQUISITES_HINT, saveCourierProfile } from '../services/ownCabinet.service';
 import { isOwnMedia } from '../services/liveGoods';
@@ -2713,6 +2714,8 @@ const shopEventSchema = z.object({
   amount: z.number().int().optional().nullable(),
   // search: поиск запущен выбором подсказки (true) или вводом/кнопкой (false/не передано)
   fromSuggestion: z.boolean().optional().nullable(),
+  // search: искали камерой (4.65+), query — что на снимке
+  by: z.enum(['photo']).optional().nullable(),
 });
 
 shopRouter.post('/events', async (req, res) => {
@@ -2729,6 +2732,13 @@ shopRouter.post('/events', async (req, res) => {
   // валидация здесь).
   if (type === 'search' && !query) {
     return res.status(400).json({ error: 'search без query не пишется' });
+  }
+
+  // Поиск камерой — это «Фото» в «Что хотят покупатели», а не слово из строки поиска.
+  if (type === 'search' && parsed.data.by === 'photo' && query && query !== 'photo') {
+    const device = String(req.header('x-device-id') ?? '').slice(0, 64);
+    await saveAsk({ source: 'photo', product: query, found: resultsCount ? 'yes' : 'no', city: cityFrom(encodeURIComponent(city ?? '')), client: device || phone || `ip:${req.ip}` }).catch((err) => logger.warn({ err }, 'demand: камера не записана'));
+    return res.status(201).json({ ok: true });
   }
 
   try {

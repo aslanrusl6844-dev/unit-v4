@@ -58,6 +58,7 @@ export async function deleteCustomerAccount(phone: string): Promise<DeletionRepo
   deleted.yardFollows = count(await prisma.yardFollow.deleteMany({ where: { phone } }));
   deleted.yardChats = count(await prisma.yardShopMessage.deleteMany({ where: { buyerPhone: phone } }));
   deleted.cartReminders = count(await prisma.cartReminder.deleteMany({ where: { phone } }));
+  deleted.productReminders = count(await prisma.productReminder.deleteMany({ where: { phone } }));
   deleted.liveFollows = count(await prisma.liveFollow.deleteMany({ where: { phone } }));
   deleted.liveReminders = count(await prisma.liveReminder.deleteMany({ where: { phone } }));
   // Чаты поддержки: сообщения уходят каскадом вместе с чатом.

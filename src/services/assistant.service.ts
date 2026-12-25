@@ -1,5 +1,6 @@
 import { prisma } from '../db/prisma';
 import { SHOP_VISIBLE_IN_SHOWCASE_WHERE, SHOP_VISIBLE_WHERE, toShopProduct } from '../routes/shop.routes';
+import { matches, parseWanted } from './reminderMatch';
 import { PERSONA, SHOP_KNOWLEDGE } from '../config/assistantKnowledge';
 
 export interface ChatMessage { role: 'user' | 'assistant'; content: string }
@@ -315,12 +316,40 @@ export function runTool(catalog: Catalog, name: string, input: any): string {
   return `Неизвестный инструмент ${name}`;
 }
 
+/** «Напомнить, когда появится»: предлагаем только в приложении, которое умеет показать кнопку. */
+export const REMIND_TOOL = {
+  name: 'offer_reminder',
+  description: 'Показать клиенту под твоим ответом кнопку «Напомнить, когда появится». Только когда конкретного товара, который он хочет, нет в каталоге или он закончился. Сервер сам проверит наличие.',
+  input_schema: { type: 'object', properties: {
+    product: { type: 'string', description: 'Короткое название товара: бренд и модель или вид товара, 1–5 слов («iPhone 17 Pro», «Самокат детский»). Без цены и памяти.' },
+    memory: { type: 'string', description: 'Память, если клиент её назвал: «256 ГБ»' },
+    max_price: { type: 'number', description: 'Предел цены в тенге, если клиент его назвал' },
+  }, required: ['product'] },
+};
+export const REMIND_SKILL = `
+НАПОМИНАНИЕ (кнопка «Напомнить, когда появится»):
+- Клиент хочет конкретный товар, а search_products его не нашёл, нашёл только другое или он «НЕТ В НАЛИЧИИ» — вызови offer_reminder. Приложение само поставит под ответом кнопку, а клиенту придёт уведомление, когда товар появится.
+- В ответе сначала честно скажи, что такого товара сейчас нет, потом предложи до 4 похожих, если они есть, и одной фразой пригласи нажать кнопку: «Могу напомнить, когда появится». Само напоминание включает клиент кнопкой: не говори, что уже включил.
+- Вопрос размытый («что-нибудь красивое») — сначала уточни, напоминание не предлагай. На доставку, оплату, заказ и жалобу — тоже не предлагай.
+- Об одном товаре предлагай один раз за разговор.
+- Сроков поступления не называй и поставку не обещай.`;
+export interface RemindOffer { query: string; memory: string; maxPrice: number }
+/** Проверка просьбы модели по каталогу: товар есть — кнопку не показываем и говорим модели об этом. */
+export function toolOfferReminder(catalog: Catalog, input: any): { offer: RemindOffer | null; text: string } {
+  const w = parseWanted(String(input?.product ?? '').slice(0, 80), input?.memory ? String(input.memory) : null);
+  if (!w.tokens.length) return { offer: null, text: 'Не понял, какой товар: назови его коротко.' };
+  const maxPrice = Number(input?.max_price) > 0 ? Math.round(Number(input.max_price)) : 0;
+  const have = catalog.items.filter((p) => (p.stock == null || p.stock > 0) && matches({ query: w.query, memory: w.memory, maxPrice }, { name: p.name, price: p.price ?? 0, extra: [p.category, p.subcategory, p.type, p.brand].filter(Boolean).join(' '), about: p.details }));
+  if (have.length) return { offer: null, text: `Кнопка не нужна, такой товар есть в продаже. Покажи его:\n${have.slice(0, 4).map(productLine).join('\n')}` };
+  return { offer: { query: w.query, memory: w.memory ?? '', maxPrice }, text: 'Кнопка появится под ответом. Скажи, что товара сейчас нет, и предложи нажать её.' };
+}
+
 type ApiMessage = { role: 'user' | 'assistant'; content: string | any[] };
 interface ToolUse { id: string; name: string; input: any }
 
 /** Один запрос к Claude со стримом: текст уходит в onDelta, вызовы инструментов собираются. */
 async function streamRound(opts: {
-  apiKey: string; model: string; system: string; messages: ApiMessage[]; maxTokens: number; toolsOff: boolean;
+  apiKey: string; model: string; system: string; messages: ApiMessage[]; maxTokens: number; toolsOff: boolean; tools: unknown[];
   onDelta: (t: string) => void; signal?: AbortSignal; fetchImpl?: typeof fetch;
 }): Promise<{ text: string; toolUses: ToolUse[]; stopReason: string }> {
   const f = opts.fetchImpl ?? fetch;
@@ -329,7 +358,7 @@ async function streamRound(opts: {
     headers: { 'content-type': 'application/json', 'x-api-key': opts.apiKey, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({
       model: opts.model, max_tokens: opts.maxTokens, stream: true, system: opts.system, messages: opts.messages,
-      tools: ASSISTANT_TOOLS, ...(opts.toolsOff ? { tool_choice: { type: 'none' } } : {}),
+      tools: opts.tools, ...(opts.toolsOff ? { tool_choice: { type: 'none' } } : {}),
     }),
     signal: opts.signal,
   });
@@ -382,6 +411,8 @@ export async function runAssistant(opts: {
   onDelta: (t: string) => void; signal?: AbortSignal; fetchImpl?: typeof fetch; maxRounds?: number; maxTokens?: number;
   /** Каждый ответ инструмента (для подборки «Смотреть все товары»). */
   onToolResult?: (name: string, result: string) => void;
+  /** Приложение умеет кнопку «Напомнить»: сюда придёт проверенная просьба. */
+  onRemind?: (offer: RemindOffer) => void;
 }): Promise<string> {
   const maxRounds = opts.maxRounds ?? 4;
   const convo: ApiMessage[] = opts.messages.map((m) => ({ role: m.role, content: m.content }));
@@ -390,7 +421,7 @@ export async function runAssistant(opts: {
     if (full && !full.endsWith('\n')) { opts.onDelta('\n\n'); full += '\n\n'; }
     const r = await streamRound({
       apiKey: opts.apiKey, model: opts.model, system: opts.system, messages: convo, maxTokens: opts.maxTokens ?? 2000,
-      toolsOff: round >= maxRounds, onDelta: (t) => { full += t; opts.onDelta(t); }, signal: opts.signal, fetchImpl: opts.fetchImpl,
+      toolsOff: round >= maxRounds, tools: opts.onRemind ? [...ASSISTANT_TOOLS, REMIND_TOOL] : ASSISTANT_TOOLS, onDelta: (t) => { full += t; opts.onDelta(t); }, signal: opts.signal, fetchImpl: opts.fetchImpl,
     });
     if (r.stopReason !== 'tool_use' || !r.toolUses.length) return full.trim();
     const blocks: any[] = [];
@@ -400,7 +431,12 @@ export async function runAssistant(opts: {
     convo.push({
       role: 'user',
       content: r.toolUses.map((t) => {
-        const result = runTool(opts.catalog, t.name, t.input);
+        let result: string;
+        if (t.name === REMIND_TOOL.name && opts.onRemind) {
+          const r = toolOfferReminder(opts.catalog, t.input);
+          if (r.offer) opts.onRemind(r.offer);
+          result = r.text;
+        } else result = runTool(opts.catalog, t.name, t.input);
         opts.onToolResult?.(t.name, result);
         return { type: 'tool_result', tool_use_id: t.id, content: result };
       }),
