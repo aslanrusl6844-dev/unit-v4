@@ -6,6 +6,7 @@ import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { bearer, phoneIn, sessions } from './ownToken';
 
 const APP_KEY = randomBytes(8).toString('hex');
 const ADMIN_USER = 'admin-test';
@@ -21,6 +22,7 @@ let creators: Row[] = [];
 let seq = 0;
 
 const stub: Record<string, any> = {
+  shopCustomerSession: sessions,
   creatorApplication: {
     findUnique: async (a: Row) => apps.find((x) => (a.where.id ? x.id === a.where.id : x.phone === a.where.phone)) ?? null,
     findMany: async (a: Row) => apps.filter((x) => !a.where?.status || x.status === a.where.status),
@@ -71,7 +73,7 @@ function call(method: string, path: string, body?: unknown, admin = false): Prom
     if (admin) {
       headers.authorization = `Basic ${Buffer.from(`${ADMIN_USER}:${ADMIN_PASSWORD}`).toString('base64')}`;
       headers.origin = `http://127.0.0.1:${port}`;
-    } else headers['x-app-key'] = APP_KEY;
+    } else { headers['x-app-key'] = APP_KEY; const p = phoneIn(path, body); if (p) headers.authorization = bearer(p); }
     const r = http.request({ host: '127.0.0.1', port, method, path, headers }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c) => chunks.push(c));

@@ -2763,6 +2763,7 @@ function switchMyMarketTab(tab) {
   if (tab === 'returns') loadMyMarketReturns();
   if (tab === 'analytics') loadMyMarketAnalytics();
   if (tab === 'couriers') {
+    window.loadProfileChanges?.();
     if (mmPeopleView === 'creators') loadMmCreators();
     else { loadMyMarketCouriers(); loadMyMarketCourierApplications(); }
   }
@@ -6373,13 +6374,13 @@ function renderMyMarketCouriersTable() {
   tbody.innerHTML = rows.map((c) => `
     <tr data-id="${c.id}" style="cursor:pointer">
       <td><input type="checkbox" data-courier-select="${c.id}" ${myMarketSelectedCourierIds.has(c.id) ? 'checked' : ''} /></td>
-      <td>${c.facePhotoUrl ? `<img src="${c.facePhotoUrl}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:50%" />` : '<span style="color:var(--text-faint);font-size:11px">—</span>'}</td>
-      <td class="name-cell">${c.name}</td>
-      <td>${c.iin ?? '—'}</td>
-      <td>${c.phone}</td>
-      <td class="name-cell" style="font-size:11px">${c.address ?? '—'}</td>
-      <td>${c.vehicle ?? '—'}</td>
-      <td style="font-size:11px">${c.requisitesValue ? `${c.requisitesType === 'kaspi' ? 'Kaspi' : 'Карта'}: ${c.requisitesValue}` : '—'}</td>
+      <td>${c.facePhotoUrl ? `<img src="${mmEsc(c.facePhotoUrl)}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:50%" />` : '<span style="color:var(--text-faint);font-size:11px">—</span>'}</td>
+      <td class="name-cell">${mmEsc(c.name)}</td>
+      <td>${mmEsc(c.iin ?? '—')}</td>
+      <td>${mmEsc(c.phone)}</td>
+      <td class="name-cell" style="font-size:11px">${mmEsc(c.address ?? '—')}</td>
+      <td>${mmEsc(c.vehicle ?? '—')}</td>
+      <td style="font-size:11px">${c.requisitesValue ? `${c.requisitesType === 'kaspi' ? 'Kaspi' : 'Карта'}: ${mmEsc(c.requisitesValue)}` : '—'}</td>
       <td style="font-size:11px">${c.agreeContractAt ? fmtOrderDateTime(c.agreeContractAt) : '—'}</td>
       <td>${c.pendingRegistration ? '<span style="color:var(--warn)">● Одобрен, ждёт регистрации</span>' : c.active ? '<span style="color:var(--accent)">● Активен</span>' : '<span style="color:var(--loss)">● Заблокирован</span>'}</td>
       <td class="num">${c.ordersClosed ?? 0}</td>
@@ -6406,17 +6407,17 @@ function openCourierCard(id) {
   if (!c) return;
   document.getElementById('mmCourierCardBody').innerHTML = `
     <div style="display:flex;gap:14px;margin-bottom:14px">
-      ${c.facePhotoUrl ? `<img src="${c.facePhotoUrl}" alt="Лицо" style="width:140px;height:140px;object-fit:cover;border-radius:10px" />` : ''}
-      ${c.idPhotoUrl ? `<img src="${c.idPhotoUrl}" alt="Удостоверение" style="width:220px;height:140px;object-fit:cover;border-radius:10px" />` : ''}
+      ${c.facePhotoUrl ? `<img src="${mmEsc(c.facePhotoUrl)}" alt="Лицо" style="width:140px;height:140px;object-fit:cover;border-radius:10px" />` : ''}
+      ${c.idPhotoUrl ? `<img src="${mmEsc(c.idPhotoUrl)}" alt="Удостоверение" style="width:220px;height:140px;object-fit:cover;border-radius:10px" />` : ''}
     </div>
     <div class="form-grid">
-      <div><strong>ФИО:</strong> ${c.name}</div>
-      <div><strong>ИИН:</strong> ${c.iin ?? '—'}</div>
-      <div><strong>Телефон:</strong> ${c.phone}</div>
-      <div><strong>Адрес:</strong> ${c.address ?? '—'}</div>
-      <div><strong>Авто:</strong> ${c.vehicle ?? '—'}</div>
-      <div><strong>Реквизиты:</strong> ${c.requisitesValue ? `${c.requisitesType === 'kaspi' ? 'Kaspi' : 'Карта'}: ${c.requisitesValue}` : '—'}</div>
-      ${c.city ? `<div><strong>Город:</strong> ${c.city}</div>` : ''}
+      <div><strong>ФИО:</strong> ${mmEsc(c.name)}</div>
+      <div><strong>ИИН:</strong> ${mmEsc(c.iin ?? '—')}</div>
+      <div><strong>Телефон:</strong> ${mmEsc(c.phone)}</div>
+      <div><strong>Адрес:</strong> ${mmEsc(c.address ?? '—')}</div>
+      <div><strong>Авто:</strong> ${mmEsc(c.vehicle ?? '—')}</div>
+      <div><strong>Реквизиты:</strong> ${c.requisitesValue ? `${c.requisitesType === 'kaspi' ? 'Kaspi' : 'Карта'}: ${mmEsc(c.requisitesValue)}` : '—'}</div>
+      ${c.city ? `<div><strong>Город:</strong> ${mmEsc(c.city)}</div>` : ''}
       <div><strong>Согласие:</strong> ${c.agreeContractAt ? fmtOrderDateTime(c.agreeContractAt) : '—'}</div>
       <div><strong>Статус:</strong> ${c.pendingRegistration ? 'Одобрен, ждёт регистрации' : c.active ? 'Активен' : 'Заблокирован'}</div>
     </div>
@@ -11004,7 +11005,7 @@ function renderMmCreators() {
     tbody.innerHTML = rows.length ? rows.map((c) => `
       <tr>
         <td style="white-space:nowrap">${c.avatarUrl ? `<img src="${mmEsc(c.avatarUrl)}" alt="" style="width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:6px" />` : ''}${mmEsc(c.name)}</td>
-        <td>+${mmEsc(c.phone)}</td>
+        <td>+${mmEsc(c.phone)}<div style="font-size:12px;color:var(--text-muted)">${c.requisitesValue ? `${c.requisitesType === 'card' ? 'Карта' : 'Kaspi'}: ${mmEsc(c.requisitesValue)}` : 'реквизитов нет'}</div></td>
         <td><b>${mmEsc(c.code)}</b></td>
         <td>
           <input type="number" min="1" max="50" step="0.5" value="${c.percent}" data-creator-percent="${c.id}" style="width:70px" /> %

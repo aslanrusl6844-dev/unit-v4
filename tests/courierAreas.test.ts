@@ -176,7 +176,7 @@ test('маршрут: только с токеном самого курьера
   const at = (i: number) => ({ geoStatus: 'ok', geoLat: 43.2 + i / 100, geoLng: 76.8 });
   orders = [mk(1, at(3)), mk(2, at(1)), mk(3, { ...at(2), status: 'delivered' }), mk(4, { geoStatus: 'none' })];
   const go = (token?: string, extra: Row = {}) => realFetch(`${base}/api/shop/courier/route`, { method: 'POST', headers: { 'x-app-key': APP_KEY, 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ courierPhone: COURIER, lat: 43.2, lng: 76.8, ...extra }) });
-  assert.equal((await go()).status, 401); assert.equal((await go(OTHER)).status, 401);
+  assert.equal((await go()).status, 401); assert.equal((await go(OTHER)).status, 403);
   const r = await go(TOKEN); assert.equal(r.status, 200); const j = await r.json() as Row;
   assert.deepEqual(j.stops.map((x: Row) => x.number), ['MM-261223-0002', 'MM-261223-0001']); assert.deepEqual(j.skipped, ['MM-261223-0004']); assert.equal(j.source, 'near'); assert.equal(j.fromCourier, true);
   const one = await (await go(TOKEN, { orders: ['MM-261223-0001'], lat: null, lng: null })).json() as Row; assert.equal(one.stops.length, 1); assert.equal(one.fromCourier, false);
