@@ -24,7 +24,7 @@ class StubPrismaClient { constructor() { return new Proxy(this, { get: (_t, k) =
 const prismaPath = require.resolve('@prisma/client');
 require.cache[prismaPath] = { id: prismaPath, filename: prismaPath, loaded: true, exports: { PrismaClient: StubPrismaClient, Prisma: {} } } as any;
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { maskPersonal, cityFrom, demandKey, saveAsk, recordChatAsk, demandReport, catalogStatus } = require('../src/services/demand.service');
+const { maskPersonal, cityFrom, demandKey, saveAsk, readChatAsk, saveChatAsk, demandReport, catalogStatus } = require('../src/services/demand.service');
 
 const model = (json: unknown, seen?: (b: any) => void) => (async (_u: string, o: any) => { seen?.(JSON.parse(o.body)); return new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(json) }] }), { status: 200 }); }) as unknown as typeof fetch;
 
@@ -63,6 +63,7 @@ test('повтор от того же человека за полчаса не 
 test('вопрос Баурсаку: пишем товар; болтовню не пишем; сбой модели не роняет', async () => {
   asks = [];
   let sent: any;
+  const recordChatAsk = async (o: any) => saveChatAsk(await readChatAsk(o), o);
   const base = { apiKey: 'k', questions: ['мой номер 87011234567, есть самокат?'], reply: 'Пока нет', shown: [], city: 'Астана', client: 'd:x' };
   assert.equal(await recordChatAsk({ ...base, fetchImpl: model({ items: [{ product: 'Самокат детский', phrase: 'есть самокат? 87011234567', found: 'no' }] }, (b) => { sent = b; }) }), 1);
   assert.ok(!JSON.stringify(sent).includes('87011234567'));

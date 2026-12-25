@@ -4,11 +4,11 @@ import { logger } from '../utils/logger';
 import { SHOP_CATEGORIES } from '../config/shopCategories';
 import { supportRouter } from './support.routes';
 import { addStrike, answerPhoto, photoGate, phrase, preparePhoto } from '../services/assistantPhoto.service';
-import { cityFrom, recordChatAsk, saveAsk } from '../services/demand.service';
+import { cityFrom, readChatAsk, saveAsk, saveChatAsk } from '../services/demand.service';
 import { wantedKey } from '../services/reminderMatch';
 import { MAX_AUDIO_BYTES, audioMime, transcribeAudio } from '../services/speechToText.service';
 import {
-  ChatMessage, DEFAULT_MODEL, REMIND_SKILL, RemindOffer, toolOfferReminder, buildSystemPrompt, fallbackRelatedSkus, skusFromToolResult, missingProductSkus, diverseSample, extractSkus, loadCatalog, matchShowcases, rankProducts, runAssistant,
+  ChatMessage, DEFAULT_MODEL, REMIND_SKILL, remindOffer, buildSystemPrompt, fallbackRelatedSkus, skusFromToolResult, missingProductSkus, diverseSample, extractSkus, loadCatalog, matchShowcases, rankProducts, runAssistant,
 } from '../services/assistant.service';
 
 export const assistantRouter = Router();
@@ -126,8 +126,8 @@ assistantRouter.post('/photo', async (req, res) => {
     logger.info({ ms: Date.now() - t0, verdict: a.verdict, matches: a.matches.length }, 'assistant photo');
     // Такого товара нет — под ответом кнопка «Напомнить». Проверяем по каталогу ещё раз: вдруг он есть под другим фото.
     if (canRemind(req) && a.verdict === 'product' && a.product && !a.matches.some((m) => m.level === 'same')) {
-      const r = toolOfferReminder(await loadCatalog(), { product: a.product });
-      if (r.offer) send('remind', r.offer);
+      const offer = remindOffer(await loadCatalog(), { product: a.product });
+      if (offer) send('remind', offer);
     }
     finish(a.text, a.verdict, a.matches, a.note);
     if (a.verdict === 'product' && a.product) {
@@ -164,14 +164,12 @@ assistantRouter.post('/', async (req, res) => {
     if (!found.length) found = diverseSample(catalog, 12);
     const remind = canRemind(req);
     const system = buildSystemPrompt(found, [...SHOP_CATEGORIES], showcases) + (remind ? `\n${REMIND_SKILL}` : '');
-    let offer: RemindOffer | null = null;
     const toolSkus: string[] = [];
     const raw = await runAssistant({
       apiKey, model: process.env.ASSISTANT_MODEL || DEFAULT_MODEL, system, messages, catalog: { items: catalog, showcases }, signal: ac.signal,
       // Звёздочки markdown приложение не рисует — убираем их на лету.
       onDelta: (t) => { const c = t.replace(/\*/g, ''); if (c) send('delta', { text: c }); },
       onToolResult: (name, result) => { if (name === 'search_products') toolSkus.push(...skusFromToolResult(result)); },
-      ...(remind ? { onRemind: (o: RemindOffer) => { offer = o; } } : {}),
     });
     let full = raw.replace(/\*/g, '');
     // Назвал товар без маркера — дописываем маркеры, чтобы у каждого была карточка с фото и корзиной.
@@ -187,15 +185,19 @@ assistantRouter.post('/', async (req, res) => {
     const bySku = new Map(catalog.map((p) => [p.sku, p]));
     const cards = extractSkus(full).map((s) => bySku.get(s)).filter(Boolean).slice(0, 4);
     send('products', { items: cards });
-    const asked = offer as RemindOffer | null;
-    if (asked && !offeredBefore(req.body?.messages).has(wantedKey(asked.query, asked.memory || null))) send('remind', asked);
+    // Какой товар просили: для «Что хотят покупатели» и для кнопки «Напомнить, когда появится».
+    const asks = readChatAsk({
+      apiKey, questions: messages.filter((m) => m.role === 'user').map((m) => m.content), reply: stripUiMarkers(full).replace(/\{\{[^}]*\}\}/g, ''), shown: cards.map((c) => c!.name),
+    });
+    if (remind) {
+      // Ответ покупатель уже читает; кнопка появляется под ним через секунду-две. Дольше 8 секунд не держим.
+      const wanted = (await Promise.race([asks, new Promise<never[]>((r) => { setTimeout(() => r([]), 8000).unref(); })])).find((i) => i.exact && i.found !== 'yes');
+      const offer = wanted ? remindOffer({ items: catalog, showcases }, { product: wanted.product, maxPrice: wanted.max_price }) : null;
+      if (offer && !offeredBefore(req.body?.messages).has(wantedKey(offer.query, offer.memory || null))) send('remind', offer);
+    }
     send('done', {});
     res.end();
-    // Для «Что хотят покупатели»: покупатель ответ уже получил и этого не ждёт.
-    void recordChatAsk({
-      apiKey, source: req.header('x-ask-by') === 'voice' ? 'voice' : 'chat', questions: messages.filter((m) => m.role === 'user').map((m) => m.content), reply: stripUiMarkers(full).replace(/\{\{[^}]*\}\}/g, ''),
-      shown: cards.map((c) => c!.name), city: cityFrom(req.header('x-app-city')), client: clientOf(req),
-    });
+    void asks.then((items) => saveChatAsk(items, { source: req.header('x-ask-by') === 'voice' ? 'voice' : 'chat', city: cityFrom(req.header('x-app-city')), client: clientOf(req) }));
   } catch (e: any) {
     logger.error({ err: e }, 'assistant error');
     send('error', { message: 'Ассистент временно недоступен, попробуйте ещё раз' });

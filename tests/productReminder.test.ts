@@ -57,7 +57,7 @@ globalThis.fetch = (async (u: any, o: any) => {
 const app = require('../src/expressApp').default;
 const R = require('../src/services/productReminder.service');
 const { matches, parseWanted, wantedKey } = require('../src/services/reminderMatch');
-const { toolOfferReminder, runAssistant } = require('../src/services/assistant.service');
+const { remindOffer } = require('../src/services/assistant.service');
 const { offeredBefore } = require('../src/routes/assistant.routes');
 
 let port = 0; const srv = http.createServer(app);
@@ -191,29 +191,37 @@ test('правка просьбы: новая цена, без повторов 
 
 const catalog = { showcases: [], items: [{ sku: '1', name: 'iPhone 17', category: 'Электроника', subcategory: null, type: null, price: 400_000, image: null, stock: 2 }, { sku: '2', name: 'Самокат детский', category: 'Дети', subcategory: null, type: null, price: 30_000, image: null, stock: 0 }] };
 test('Баурсак: кнопка только если товара правда нет', () => {
-  assert.deepEqual(toolOfferReminder(catalog, { product: 'iPhone 17 Pro', memory: '256 ГБ' }).offer, { query: 'iPhone 17 Pro', memory: '256', maxPrice: 0 });
-  const have = toolOfferReminder(catalog, { product: 'айфон 17' });
-  assert.equal(have.offer, null); assert.match(have.text, /артикул 1/);
-  assert.ok(toolOfferReminder(catalog, { product: 'самокат детский' }).offer); // закончился
-  assert.ok(toolOfferReminder(catalog, { product: 'айфон 17', max_price: 300_000 }).offer);
-  assert.equal(toolOfferReminder(catalog, { product: '' }).offer, null);
+  assert.deepEqual(remindOffer(catalog, { product: 'iPhone 17 Pro 256 ГБ' }), { query: 'iPhone 17 Pro', memory: '256', maxPrice: 0 });
+  assert.equal(remindOffer(catalog, { product: 'айфон 17' }), null);
+  assert.ok(remindOffer(catalog, { product: 'самокат детский' })); // закончился
+  assert.equal(remindOffer(catalog, { product: 'айфон 17', maxPrice: 300_000 }).maxPrice, 300_000);
+  assert.equal(remindOffer(catalog, { product: '' }), null);
   assert.ok(offeredBefore([{ content: 'Нет {{напомнить:iPhone 17 Pro|256|0}}' }]).has(wantedKey('айфон 17 про 256', null)));
 });
-test('Баурсак: инструмент видит только новое приложение', async () => {
-  const bodies: Row[] = [];
-  const sse = (ev: Row[]) => new Response(ev.map((e) => `data: ${JSON.stringify(e)}\n`).join('\n'), { status: 200 });
-  const f = async (_u: any, o: any) => {
-    bodies.push(JSON.parse(o.body));
-    return bodies.length === 1 && bodies[0].tools.length === 3
-      ? sse([{ type: 'content_block_start', content_block: { type: 'tool_use', id: 't', name: 'offer_reminder' } }, { type: 'content_block_delta', delta: { type: 'input_json_delta', partial_json: '{"product":"iPhone 17 Pro"}' } }, { type: 'content_block_stop' }, { type: 'message_delta', delta: { stop_reason: 'tool_use' } }])
-      : sse([{ type: 'content_block_delta', delta: { type: 'text_delta', text: 'Пока нет.' } }, { type: 'message_delta', delta: { stop_reason: 'end_turn' } }]);
-  };
-  const base = { apiKey: 'k', model: 'm', system: 's', messages: [{ role: 'user', content: 'есть айфон 17 про?' }], catalog, onDelta: () => undefined, fetchImpl: f as any };
-  let offer: any = null;
-  assert.equal(await runAssistant({ ...base, onRemind: (o: any) => { offer = o; } }), 'Пока нет.');
-  assert.equal(offer.query, 'iPhone 17 Pro');
-  bodies.length = 0; await runAssistant(base);
-  assert.equal(bodies[0].tools.length, 2);
+test('Баурсак: сервер сам ставит кнопку под ответом — только новому приложению, один раз и не на размытый вопрос', async () => {
+  process.env.ANTHROPIC_API_KEY = 'k';
+  const was = globalThis.fetch;
+  let item: Row = {}; let system = '';
+  globalThis.fetch = (async (_u: any, o: any) => {
+    const b = JSON.parse(o.body);
+    if (!b.stream) return new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ items: [item] }) }] }), { status: 200 });
+    system = b.system;
+    return new Response('data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Сейчас нет."}}\n', { status: 200 });
+  }) as any;
+  let ip = 0;
+  const ask = async (content: string, on = true, before: Row[] = []) => (await realFetch(`http://127.0.0.1:${port}/api/shop/assistant`, { method: 'POST', headers: { 'x-app-key': 'k', 'content-type': 'application/json', 'x-forwarded-for': `10.0.0.${++ip}`, ...(on ? { 'x-app-remind': '1' } : {}) }, body: JSON.stringify({ messages: [...before, { role: 'user', content }] }) })).text();
+  try {
+    item = { product: 'iPhone 17 Pro 256 ГБ', found: 'no', exact: true, max_price: 600000 };
+    const t = await ask('есть айфон 17 про 256 до 600 тысяч?');
+    assert.match(t, /event: remind\ndata: {"query":"iPhone 17 Pro","memory":"256","maxPrice":600000}/);
+    assert.ok(t.indexOf('Сейчас нет') < t.indexOf('event: remind') && t.indexOf('event: remind') < t.indexOf('event: done'));
+    assert.match(system, /НАПОМИНАНИЕ/);
+    assert.ok(!(await ask('а сейчас?', true, [{ role: 'user', content: 'есть айфон?' }, { role: 'assistant', content: 'Нет {{напомнить:iPhone 17 Pro|256|0}}' }])).includes('event: remind'));
+    assert.ok(!(await ask('есть айфон 17 про?', false)).includes('event: remind'));
+    assert.ok(!system.includes('НАПОМИНАНИЕ'));
+    item = { product: 'Подарок маме', found: 'similar', exact: false };
+    assert.ok(!(await ask('подарок маме')).includes('event: remind'));
+  } finally { globalThis.fetch = was; }
 });
 test('аналитика: товар, память, города, сообщили и купили — без телефонов', async () => {
   await R.addReminder(A, { query: 'айфон 17 про 256', source: 'chat', city: 'Алматы', maxPrice: 600_000 });

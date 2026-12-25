@@ -24,12 +24,6 @@ export function startScheduler() {
     }
   });
 
-  // «Напомнить, когда появится»: подстраховка раз в 5 минут (остаток мог измениться сам, например после синхронизации).
-  cron.schedule('*/5 * * * *', async () => {
-    const { runCheck } = await import('../services/productReminder.service');
-    await runCheck();
-  });
-
   if (!cron.validate(env.sync.cron)) {
     logger.error(`Некорректное cron-выражение SYNC_CRON: ${env.sync.cron}`);
     return;
