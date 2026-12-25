@@ -132,7 +132,7 @@ assistantRouter.post('/photo', async (req, res) => {
     finish(a.text, a.verdict, a.matches, a.note);
     if (a.verdict === 'product' && a.product) {
       const found = a.matches.some((m) => m.level === 'same') ? 'yes' : a.matches.length ? 'similar' : 'no';
-      await saveAsk({ source: 'photo', product: a.product, found, city: cityFrom(req.header('x-app-city')), client }).catch((err) => logger.warn({ err }, 'demand: фото не записано'));
+      await saveAsk({ source: 'photo', product: a.product, phrase: a.label, found, city: cityFrom(req.header('x-app-city')), client }).catch((err) => logger.warn({ err }, 'demand: фото не записано'));
     }
   } catch (e: any) {
     if (!ac.signal.aborted) logger.error({ err: e }, 'assistant photo error');

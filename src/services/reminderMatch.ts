@@ -13,7 +13,7 @@ const STOP = new Set(['купить', 'куплю', 'хочу', 'нужен', '�
 const SAME: Record<string, string> = { телефон: 'смартфон', мобильник: 'смартфон', айпад: 'ipad', макбук: 'macbook', ноут: 'ноутбук', телик: 'телевизор', тв: 'телевизор', ультра: 'ultra', плюс: 'plus', мини: 'mini' };
 const ENDINGS = ['ами', 'ями', 'ого', 'его', 'ому', 'ему', 'ыми', 'ими', 'ах', 'ях', 'ов', 'ев', 'ей', 'ой', 'ый', 'ий', 'ая', 'яя', 'ое', 'ее', 'ые', 'ие', 'ую', 'юю', 'ом', 'ем', 'ам', 'ям', 'ых', 'их', 'ья', 'ье', 'ьи', 'а', 'я', 'о', 'е', 'ы', 'и', 'у', 'ю', 'ь'];
 
-const plain = (s: string) => latinBrands(s).replace(/ё/g, 'е').replace(/(\d)\s*\+/g, '$1 plus ').replace(/promax/g, 'pro max').replace(/(\d)(pro|max|plus|ultra|mini|air|lite|fe)(?!\p{L})/gu, '$1 $2');
+const plain = (s: string) => latinBrands(s).replace(/ё/g, 'е').replace(/spf[\s-]*(\d+)\s*\+*/g, 'spf $1 ').replace(/(\d)\s*\+/g, '$1 plus ').replace(/promax/g, 'pro max').replace(/(\d)(pro|max|plus|ultra|mini|air|lite|fe)(?!\p{L})/gu, '$1 $2');
 /** Основа слова: «детские кроссовки», «детских кроссовок», «детская» сходятся. Числа не трогаем: 11 ≠ 1. */
 function root(w: string): string {
   if (/\d/.test(w)) return w;
