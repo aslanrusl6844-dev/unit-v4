@@ -6,6 +6,7 @@
 import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { bearer, phoneIn, sessions } from './ownToken';
 import { randomBytes } from 'node:crypto';
 
 const APP_KEY = randomBytes(8).toString('hex');
@@ -59,6 +60,7 @@ const yardOrder = {
   },
 };
 const stub: Row = {
+  shopCustomerSession: sessions,
   yardShop: {
     findMany: async (a: Row = {}) => tables.shop.filter((r) => match(r, a.where)).map((r) => ({ ...r })),
     findUnique: async (a: Row) => { const r = tables.shop.find((x) => match(x, a.where)); return r ? { ...r } : null; },
@@ -97,6 +99,8 @@ function call(method: string, path: string, body?: unknown): Promise<Res> {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     const h: Record<string, string> = { 'x-app-key': APP_KEY };
+    const own = phoneIn(path, body) || phoneIn('', { phone: (body as any)?.buyerPhone });
+    if (own && h['x-app-key']) h.authorization = bearer(own);
     if (payload !== undefined) { h['content-type'] = 'application/json'; h['content-length'] = String(Buffer.byteLength(payload)); }
     const r = http.request({ host: '127.0.0.1', port, method, path, headers: h }, (res) => {
       const chunks: Buffer[] = [];

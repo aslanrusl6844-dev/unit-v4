@@ -55,6 +55,7 @@ export async function deleteCustomerAccount(phone: string): Promise<DeletionRepo
   deleted.profile = count(await prisma.shopCustomerProfile.deleteMany({ where: { phone } }));
   deleted.sessions = count(await prisma.shopCustomerSession.deleteMany({ where: { phone } }));
   deleted.reviews = count(await prisma.shopReview.deleteMany({ where: { authorPhone: phone } }));
+  deleted.yardFollows = count(await prisma.yardFollow.deleteMany({ where: { phone } }));
   deleted.yardChats = count(await prisma.yardShopMessage.deleteMany({ where: { buyerPhone: phone } }));
   deleted.cartReminders = count(await prisma.cartReminder.deleteMany({ where: { phone } }));
   deleted.liveFollows = count(await prisma.liveFollow.deleteMany({ where: { phone } }));

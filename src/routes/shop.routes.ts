@@ -8,6 +8,7 @@ import { RESERVED_SLOTS, UNDER_SHOWCASE_SLOT, normalizeTransition, normalizeCapt
 import { attributeItems } from '../services/creatorSales.service';
 import { Router } from 'express';
 import { z } from 'zod';
+import { savePushToken } from '../services/pushToken.service';
 import multer from 'multer';
 import { put } from '@vercel/blob';
 import { prisma } from '../db/prisma';
@@ -2195,11 +2196,7 @@ shopRouter.post('/profile/push-token', async (req, res) => {
   if (!phone) return res.status(400).json({ error: 'Некорректный телефон' });
 
   try {
-    await prisma.shopCustomerPushToken.upsert({
-      where: { phone },
-      update: { token: parsed.data.token },
-      create: { phone, token: parsed.data.token },
-    });
+    if (await savePushToken(phone, parsed.data.token, req.header('authorization')) === 'foreign') return res.status(403).json({ error: 'Это можно сделать только со своего номера', reason: 'foreign' });
     res.json({ ok: true });
   } catch (err: any) {
     logger.error({ err }, '[Shop API] Не удалось сохранить push-токен');
@@ -2298,7 +2295,7 @@ shopRouter.post('/auth/request-code', async (req, res) => {
     // Пуш бесплатный — сначала он. SMS (платное) уходит только когда пуша нет: номер входит впервые,
     // сменил телефон или устройство не приняло пуш.
     let pushOk = false;
-    if (device?.token) {
+    if (device?.token && device.trusted) {
       try {
         const r = await sendBroadcast({ title: 'My Market', body: `Код входа: ${code}. Никому его не сообщайте`, tokens: [device.token], data: { type: 'login_code', code } });
         pushOk = r.sent > 0;

@@ -1476,7 +1476,7 @@ shopAdminRouter.get('/profile-changes', async (_req, res) => {
 });
 shopAdminRouter.post('/profile-changes/:kind/:id', async (req, res) => {
   const { kind, id } = req.params;
-  if ((kind !== 'courier' && kind !== 'creator') || typeof req.body?.approve !== 'boolean' || typeof req.body?.at !== 'string') return res.status(400).json({ error: 'Неверный запрос' });
+  if ((kind !== 'courier' && kind !== 'creator' && kind !== 'yard') || typeof req.body?.approve !== 'boolean' || typeof req.body?.at !== 'string') return res.status(400).json({ error: 'Неверный запрос' });
   try {
     res.json(await decideChanges(kind, id, req.body.at, req.body.approve));
   } catch (err: any) {

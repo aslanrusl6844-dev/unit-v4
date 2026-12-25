@@ -754,6 +754,8 @@ model ShopCategoryType {
 model ShopCustomerPushToken {
   phone     String   @id
   token     String
+  // Вход с этим номером на устройстве подтверждён: только такому устройству уходит код входа.
+  trusted   Boolean  @default(false)
   updatedAt DateTime @updatedAt
 }
 
@@ -941,6 +943,16 @@ model YardShop {
   kaspi        String?
   payeeName    String?
   payeeSurname String?
+  // «Закрыто» вручную и часы работы («08:00»–«21:00», по Алматы). Пусто — круглосуточно.
+  closedNow    Boolean  @default(false)
+  hoursFrom    String?
+  hoursTo      String?
+  // Новый номер Kaspi ждёт «Одобрить»: {at, set:{kaspi,payeeName,payeeSurname}}. До решения деньги идут на прежний.
+  pendingChanges Json?
+  // Когда последний раз новость ушла подписчикам: не чаще раза в день.
+  newsPushAt   DateTime?
+  followers    YardFollow[]
+  news         YardNews[]
 
   items     YardItem[]
   orders    YardOrder[]
@@ -1723,4 +1735,31 @@ model DemandAsk {
 
   @@index([createdAt])
   @@index([client, createdAt])
+}
+
+// Подписка покупателя на магазин «Двора». level: all — со звуком, quiet — без звука, off — только в приложении.
+model YardFollow {
+  id        String   @id @default(cuid())
+  shopId    String
+  shop      YardShop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  phone     String
+  level     String   @default("all")
+  createdAt DateTime @default(now())
+
+  @@unique([shopId, phone])
+  @@index([phone])
+}
+
+model YardNews {
+  id        String   @id @default(cuid())
+  shopId    String
+  shop      YardShop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  title     String
+  body      String?
+  photo     String?
+  notified  Int      @default(0) // скольким ушло уведомление
+  hidden    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([shopId, createdAt])
 }
