@@ -5,9 +5,10 @@ import { SHOP_CATEGORIES } from '../config/shopCategories';
 import { supportRouter } from './support.routes';
 import { addStrike, answerPhoto, photoGate, phrase, preparePhoto } from '../services/assistantPhoto.service';
 import { cityFrom, recordChatAsk, saveAsk } from '../services/demand.service';
+import { wantedKey } from '../services/reminderMatch';
 import { MAX_AUDIO_BYTES, audioMime, transcribeAudio } from '../services/speechToText.service';
 import {
-  ChatMessage, DEFAULT_MODEL, buildSystemPrompt, fallbackRelatedSkus, skusFromToolResult, missingProductSkus, diverseSample, extractSkus, loadCatalog, matchShowcases, rankProducts, runAssistant,
+  ChatMessage, DEFAULT_MODEL, REMIND_SKILL, RemindOffer, toolOfferReminder, buildSystemPrompt, fallbackRelatedSkus, skusFromToolResult, missingProductSkus, diverseSample, extractSkus, loadCatalog, matchShowcases, rankProducts, runAssistant,
 } from '../services/assistant.service';
 
 export const assistantRouter = Router();
@@ -48,7 +49,7 @@ function clientOf(req: express.Request): string {
 }
 
 export function stripUiMarkers(text: string): string {
-  return text.replace(/\{\{\s*все:[^}]*\}\}/g, '').replace(/\[\[[^\]]*\]\]/g, '').trim();
+  return text.replace(/\{\{\s*(?:все|напомнить):[^}]*\}\}/g, '').replace(/\[\[[^\]]*\]\]/g, '').trim();
 }
 
 export function sanitizeMessages(raw: unknown): ChatMessage[] {
@@ -62,6 +63,11 @@ export function sanitizeMessages(raw: unknown): ChatMessage[] {
   while (out.length && out[0].role !== 'user') out.shift();
   return out;
 }
+
+/** Приложение 4.65+ рисует под ответом кнопку «Напомнить, когда появится». Старым её не обещаем. */
+const canRemind = (req: express.Request) => req.header('x-app-remind') === '1';
+/** Что уже предлагали в этом разговоре: приложение присылает метки {{напомнить:…}}. */
+export const offeredBefore = (raw: unknown): Set<string> => new Set((Array.isArray(raw) ? raw : []).flatMap((m: any) => [...String(m?.content ?? '').matchAll(/\{\{\s*напомнить:([^|}]*)\|?([^|}]*)[^}]*\}\}/g)].map((x) => wantedKey(x[1], x[2] || null))));
 
 /**
  * Голосовое сообщение (как в WhatsApp): тело запроса — сам файл (audio/mp4, до ~4 МБ), в ответ {text}.
@@ -118,6 +124,11 @@ assistantRouter.post('/photo', async (req, res) => {
     });
     if (a.verdict === 'explicit') addStrike(client);
     logger.info({ ms: Date.now() - t0, verdict: a.verdict, matches: a.matches.length }, 'assistant photo');
+    // Такого товара нет — под ответом кнопка «Напомнить». Проверяем по каталогу ещё раз: вдруг он есть под другим фото.
+    if (canRemind(req) && a.verdict === 'product' && a.product && !a.matches.some((m) => m.level === 'same')) {
+      const r = toolOfferReminder(await loadCatalog(), { product: a.product });
+      if (r.offer) send('remind', r.offer);
+    }
     finish(a.text, a.verdict, a.matches, a.note);
     if (a.verdict === 'product' && a.product) {
       const found = a.matches.some((m) => m.level === 'same') ? 'yes' : a.matches.length ? 'similar' : 'no';
@@ -151,13 +162,16 @@ assistantRouter.post('/', async (req, res) => {
     let found = rankProducts(inNamed.length ? inNamed : catalog, lastUsers, 14);
     if (inNamed.length && found.length < 14) found = [...found, ...inNamed.filter((p) => !found.includes(p))].slice(0, 14);
     if (!found.length) found = diverseSample(catalog, 12);
-    const system = buildSystemPrompt(found, [...SHOP_CATEGORIES], showcases);
+    const remind = canRemind(req);
+    const system = buildSystemPrompt(found, [...SHOP_CATEGORIES], showcases) + (remind ? `\n${REMIND_SKILL}` : '');
+    let offer: RemindOffer | null = null;
     const toolSkus: string[] = [];
     const raw = await runAssistant({
       apiKey, model: process.env.ASSISTANT_MODEL || DEFAULT_MODEL, system, messages, catalog: { items: catalog, showcases }, signal: ac.signal,
       // Звёздочки markdown приложение не рисует — убираем их на лету.
       onDelta: (t) => { const c = t.replace(/\*/g, ''); if (c) send('delta', { text: c }); },
       onToolResult: (name, result) => { if (name === 'search_products') toolSkus.push(...skusFromToolResult(result)); },
+      ...(remind ? { onRemind: (o: RemindOffer) => { offer = o; } } : {}),
     });
     let full = raw.replace(/\*/g, '');
     // Назвал товар без маркера — дописываем маркеры, чтобы у каждого была карточка с фото и корзиной.
@@ -173,11 +187,13 @@ assistantRouter.post('/', async (req, res) => {
     const bySku = new Map(catalog.map((p) => [p.sku, p]));
     const cards = extractSkus(full).map((s) => bySku.get(s)).filter(Boolean).slice(0, 4);
     send('products', { items: cards });
+    const asked = offer as RemindOffer | null;
+    if (asked && !offeredBefore(req.body?.messages).has(wantedKey(asked.query, asked.memory || null))) send('remind', asked);
     send('done', {});
     res.end();
     // Для «Что хотят покупатели»: покупатель ответ уже получил и этого не ждёт.
     void recordChatAsk({
-      apiKey, questions: messages.filter((m) => m.role === 'user').map((m) => m.content), reply: stripUiMarkers(full).replace(/\{\{[^}]*\}\}/g, ''),
+      apiKey, source: req.header('x-ask-by') === 'voice' ? 'voice' : 'chat', questions: messages.filter((m) => m.role === 'user').map((m) => m.content), reply: stripUiMarkers(full).replace(/\{\{[^}]*\}\}/g, ''),
       shown: cards.map((c) => c!.name), city: cityFrom(req.header('x-app-city')), client: clientOf(req),
     });
   } catch (e: any) {
