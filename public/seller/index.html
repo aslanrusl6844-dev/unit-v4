@@ -162,6 +162,15 @@
           <div><label class="f" for="fPrice">Цена, ₸</label><input class="inp" id="fPrice" inputmode="numeric" placeholder="0"></div>
           <div><label class="f" for="fStock">Остаток, шт</label><input class="inp" id="fStock" inputmode="numeric" placeholder="0"></div>
         </div>
+        <label class="f" for="fWeight">Вес (для доставки)</label>
+        <div style="display:flex;gap:8px;align-items:flex-start">
+          <input class="inp" id="fWeight" inputmode="decimal" placeholder="0" style="flex:1">
+          <select class="inp" id="fWeightUnit" style="width:96px;flex:none">
+            <option value="g">грамм</option>
+            <option value="kg">кг</option>
+          </select>
+        </div>
+        <div class="hint" id="fWeightHint">Можно в граммах или кг. Нужен для тарифа доставки: до 15 кг — 890 ₸, больше — 1500 ₸.</div>
         <label class="f" for="fOld">Старая цена, ₸ (для скидки)</label>
         <input class="inp" id="fOld" inputmode="numeric" placeholder="Необязательно">
         <label class="f" for="fDesc">Описание</label>
@@ -359,6 +368,10 @@
     $('fPrice').value = p?.price != null ? String(p.price) : '';
     $('fOld').value = p?.oldPrice != null ? String(p.oldPrice) : '';
     $('fStock').value = p ? String(p.stock ?? 0) : '';
+    // Вес приходит в граммах. Показываем в граммах (точнее для мелочи), кг можно переключить.
+    $('fWeightUnit').value = 'g';
+    $('fWeight').value = p?.weightGrams != null ? String(p.weightGrams) : '';
+    updateWeightHint();
     const dp = splitDesc(p?.description || '');
     $('fDesc').value = dp.main; $('fAroma').value = dp.aroma; $('fVolume').value = dp.volume; $('fHow').value = dp.howto;
     $('fComp').value = p?.composition || '';
@@ -647,6 +660,23 @@
   }
 
   function num(id) { const v = $(id).value.replace(/[^\d]/g, ''); return v === '' ? null : Number(v); }
+  // Вес с формы → граммы (целое). Принимаем и запятую, и точку. Пусто → null (не трогаем).
+  function weightGramsFromForm() {
+    const raw = ($('fWeight').value || '').replace(',', '.').replace(/[^\d.]/g, '');
+    if (raw === '') return null;
+    const n = Number(raw);
+    if (!isFinite(n) || n <= 0) return null;
+    const grams = $('fWeightUnit').value === 'kg' ? n * 1000 : n;
+    return Math.max(1, Math.round(grams));
+  }
+  function updateWeightHint() {
+    const el = $('fWeightHint'); if (!el) return;
+    const g = weightGramsFromForm();
+    if (g == null) { el.textContent = 'Можно в граммах или кг. Нужен для тарифа доставки: до 15 кг — 890 ₸, больше — 1500 ₸.'; return; }
+    const kg = g / 1000;
+    const other = $('fWeightUnit').value === 'kg' ? (g + ' г') : (kg.toString().replace(/\.?0+$/, '') + ' кг');
+    el.textContent = '= ' + other + ' · доставка ' + (kg > 15 ? '1500 ₸ (больше 15 кг)' : '890 ₸');
+  }
   async function save(showIt) {
     const m = S.edit.media;
     if (m.some((x) => x.progress != null || x.queued)) { msg('editMsg', 'Подождите, фото и видео ещё загружаются'); return; }
@@ -656,6 +686,7 @@
       category: S.edit.category, subcategory: S.edit.subcategory, type: S.edit.type,
       brand: $('fBrand').value.trim() || null,
       price: num('fPrice'), oldPrice: num('fOld'), stock: num('fStock') ?? 0,
+      weightGrams: weightGramsFromForm(),
       description: joinDesc({ main: $('fDesc').value, aroma: $('fAroma').value, volume: $('fVolume').value, howto: $('fHow').value }) || null,
       images: m.filter((x) => x.kind === 'image' && x.url).map((x) => x.url),
       videos: m.filter((x) => x.kind === 'video' && x.url).map((x) => x.url),
@@ -681,6 +712,8 @@
   }
   $('saveBtn').addEventListener('click', () => save($('fShow').checked));
   $('draftBtn').addEventListener('click', () => save(false));
+  $('fWeight').addEventListener('input', updateWeightHint);
+  $('fWeightUnit').addEventListener('change', updateWeightHint);
 
   // ------------------------------------------------------------ категория
   function catPath() { return [S.edit.category, S.edit.subcategory, S.edit.type].filter(Boolean); }
