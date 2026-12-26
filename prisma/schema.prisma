@@ -797,6 +797,17 @@ model ShopLoginCode {
   sentAt    DateTime @default(now())
 }
 
+// Неверные коды входа по номеру: три ошибки — пауза 15 минут, потом час, потом сутки.
+model ShopLoginGuard {
+  phone        String    @id
+  fails        Int       @default(0)
+  strikes      Int       @default(0)
+  blockedUntil DateTime?
+  sends        Int       @default(0)
+  sendsSince   DateTime?
+  updatedAt    DateTime  @updatedAt
+}
+
 // Заявка на регистрацию курьера My Market — курьер больше не регистрируется
 // сам: сначала заявка (телефон/имя/город), админ одобряет или отказывает, и
 // только после одобрения POST /courier/register пропускает этот телефон.
@@ -1277,6 +1288,7 @@ model SupportChat {
   // Секрет чата: приложение передаёт его с каждым запросом — чужую переписку не прочитать.
   token            String
   phone            String?
+  verified       Boolean   @default(false) // номер подтверждён входом
   customerName     String?
   pushToken        String?
   status           String           @default("waiting") // waiting | active | closed

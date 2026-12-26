@@ -3,6 +3,7 @@ import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { bearer, sessions } from './ownToken';
 
 const APP_KEY = randomBytes(8).toString('hex');
 process.env.DATABASE_URL = 'postgresql://stub:stub@127.0.0.1:1/none';
@@ -13,6 +14,7 @@ process.env.ADMIN_PASSWORD = randomBytes(12).toString('hex');
 type Row = Record<string, any>;
 let created: Row[] = [];
 const stub: Row = {
+  shopCustomerSession: sessions,
   product: { findFirst: async () => ({ sku: 'MM-1', shopArticle: '4005000' }) },
   shopOrder: { findUnique: async () => ({ id: 'o1', status: 'delivered', phone: '+77011112233', items: JSON.stringify([{ sku: '4005000' }]) }) },
   shopReview: {
@@ -35,7 +37,7 @@ let server: http.Server;
 function post(path: string, body: unknown): Promise<{ status: number; json: any }> {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify(body);
-    const r = http.request({ host: '127.0.0.1', port, method: 'POST', path, headers: { 'x-app-key': APP_KEY, 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) } }, (res) => {
+    const r = http.request({ host: '127.0.0.1', port, method: 'POST', path, headers: { 'x-app-key': APP_KEY, authorization: bearer('77011112233'), 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) } }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => { let json: any = null; try { json = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* */ } resolve({ status: res.statusCode ?? 0, json }); });

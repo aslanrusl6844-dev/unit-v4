@@ -1,8 +1,10 @@
+import { checkCode, codeDigits, codeHash, maySend, newCode, tooMany, type Refusal } from '../services/loginGuard.service';
+import { checkOrderItems } from '../services/orderPrice.service';
 import { planForCourier, MAX_STOPS } from '../services/courierRoute.service';
 import { mayCarryOwnOrder } from '../services/ownOrder';
 import { courierFormFromApp, courierFormProblem } from '../services/courierForm';
 import { cityFrom, saveAsk } from '../services/demand.service';
-import { ownPhoneOf, ownPhoneOnly } from '../middleware/ownPhone';
+import { RELOGIN, ownPhoneOf, ownPhoneOnly } from '../middleware/ownPhone';
 import { CabinetError, courierProfileSchema, courierRegistered, courierView, parseRequisites, REQUISITES_HINT, saveCourierProfile } from '../services/ownCabinet.service';
 import { isOwnMedia } from '../services/liveGoods';
 import { RESERVED_SLOTS, UNDER_SHOWCASE_SLOT, normalizeTransition, normalizeCaption } from '../config/banners';
@@ -61,8 +63,28 @@ shopRouter.use((req, res, next) => {
   if (key !== env.shopAppKey) {
     return res.status(401).json({ error: 'Неверный или отсутствующий заголовок x-app-key' });
   }
+  // Текст внутренней ошибки (имена таблиц, адреса) — в журнал сервера, не покупателю.
+  const json = res.json.bind(res);
+  res.json = (body: any) => {
+    if (res.statusCode >= 500 && body && typeof body === 'object' && 'details' in body) { const { details: _d, ...rest } = body; return json(rest); }
+    return json(body);
+  };
   next();
 });
+
+/** Вошёл ли человек со своего номера. Номер из запроса сам по себе ничего не доказывает. */
+async function isOwn(req: any, phone: unknown): Promise<boolean> {
+  const own = await customerFromToken(req.header('authorization')).catch(() => null);
+  return !!own && own === normalizePhone(String(phone ?? ''));
+}
+/** Заказ покупателя — только вошедшему со своего номера. null — ответ уже отправлен. */
+async function ownOrderOr(req: any, res: any) {
+  const own = await customerFromToken(req.header('authorization')).catch(() => null);
+  if (!own) { res.status(401).json({ error: RELOGIN, reason: 'relogin' }); return null; }
+  const order = await prisma.shopOrder.findUnique({ where: { id: String(req.params.id) } });
+  if (!order || normalizePhone(order.phone) !== own) { res.status(404).json({ error: 'Заказ не найден' }); return null; }
+  return order;
+}
 
 /** Товар как его видит приложение — ТОЛЬКО поля витрины, цена = shopPrice. */
 /**
@@ -616,6 +638,7 @@ const reviewPhotoUpload = multer({ storage: multer.memoryStorage(), limits: { fi
  * отдельный POST /reviews.
  */
 shopRouter.post('/reviews/upload-photo', (req, res, next) => {
+  if (tooMany(req, 'upload', 60, 3600_000)) return res.status(429).json({ error: 'Слишком много файлов, попробуйте позже' });
   reviewPhotoUpload.single('file')(req, res, (err: any) => {
     if (err) {
       if (err.code === 'LIMIT_FILE_SIZE') {
@@ -665,6 +688,7 @@ const reviewVideoUpload = multer({ storage: multer.memoryStorage(), limits: { fi
  * Как у фото: кладём в Blob и отдаём { url }; в сам отзыв адрес попадает через POST /reviews (поле video).
  */
 shopRouter.post('/reviews/upload-video', (req, res, next) => {
+  if (tooMany(req, 'upload', 60, 3600_000)) return res.status(429).json({ error: 'Слишком много файлов, попробуйте позже' });
   reviewVideoUpload.single('file')(req, res, (err: any) => {
     if (err) {
       if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: `Видео слишком большое, максимум ${REVIEW_VIDEO_MAX_MB} МБ` });
@@ -703,6 +727,7 @@ const returnPhotoUpload = multer({ storage: multer.memoryStorage(), limits: { fi
  * в Blob. Отдаёт только { url }; сохранение в саму заявку делает POST /returns.
  */
 shopRouter.post('/returns/upload-photo', (req, res, next) => {
+  if (tooMany(req, 'upload', 60, 3600_000)) return res.status(429).json({ error: 'Слишком много файлов, попробуйте позже' });
   returnPhotoUpload.single('file')(req, res, (err: any) => {
     if (err) {
       if (err.code === 'LIMIT_FILE_SIZE') {
@@ -757,7 +782,7 @@ const createShopReturnSchema = z.object({
  * и везде), чтобы таблица в админке не делала join при каждом чтении;
  * если товар не нашёлся — просто остаётся null, заявка всё равно пишется.
  */
-shopRouter.post('/returns', async (req, res) => {
+shopRouter.post('/returns', ownPhoneOnly, async (req, res) => {
   const parsed = createShopReturnSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', details: parsed.error.flatten() });
 
@@ -791,7 +816,7 @@ shopRouter.post('/returns', async (req, res) => {
  * экрана покупателя (не адрес, не фото: это для его собственной истории
  * обращений, не карточка для админа).
  */
-shopRouter.get('/returns', async (req, res) => {
+shopRouter.get('/returns', ownPhoneOnly, async (req, res) => {
   const normalizedPhone = normalizePhone(String(req.query.phone ?? ''));
   if (!normalizedPhone) return res.status(400).json({ error: 'Некорректный номер телефона' });
 
@@ -835,6 +860,7 @@ shopRouter.post('/reviews', async (req, res) => {
   const parsed = createShopReviewSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
   const data = parsed.data;
+  if (!(await isOwn(req, data.authorPhone))) return res.status(401).json({ error: RELOGIN, reason: 'relogin' });
 
   if (!Number.isInteger(data.rating) || data.rating < 1 || data.rating > 5) {
     return res.status(400).json({ error: 'rating должен быть целым числом от 1 до 5' });
@@ -1084,15 +1110,14 @@ const orderItemSchema = z
     sku: z.string().min(1),
     name: z.string().min(1),
     price: z.number().nonnegative(),
-    quantity: z.number().int().positive(),
+    quantity: z.number().int().positive().max(999),
     // Выбранный вариант строки корзины, например «Размер: L». Дописываем его к названию,
     // чтобы размер был виден везде: в Telegram, админке, накладной.
     variant: z.string().trim().max(80).optional().nullable(),
     // Товар положили в корзину из эфира / видео креатора (проверяет attributeItems).
     liveId: z.string().trim().max(40).optional().nullable(),
     creatorId: z.string().trim().max(40).optional().nullable(),
-  })
-  .transform(({ variant, ...i }) => (variant ? { ...i, name: `${i.name} (${variant})` } : i));
+  });
 
 const createOrderSchema = z.object({
   city: z.string().min(1),
@@ -1110,7 +1135,7 @@ const createOrderSchema = z.object({
   phone: z.string().min(1),
   // Необязательно: e-mail для фискального чека. Пусто / с ошибкой — просто не отправляем на почту.
   email: z.string().trim().max(120).optional().nullable(),
-  items: z.array(orderItemSchema).min(1),
+  items: z.array(orderItemSchema).min(1).max(200),
 });
 
 /** E-mail для чека: только похожий на настоящий адрес, иначе null. */
@@ -1131,24 +1156,29 @@ function generateOrderNumber(): string {
 shopRouter.post('/orders', async (req, res) => {
   const parsed = createOrderSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные заказа', details: parsed.error.flatten() });
+  if (tooMany(req, 'order', 30, 3600_000)) return res.status(429).json({ error: 'Слишком много заказов подряд. Попробуйте позже' });
 
   try {
-    const itemsSubtotal = parsed.data.items.reduce((sum, i) => sum + i.price * i.quantity, 0);
+    const checked = await checkOrderItems(parsed.data.items);
+    if (!checked.ok) return res.status(409).json(checked.body);
+    const lines = checked.items;
+    const itemsSubtotal = lines.reduce((sum, i) => sum + i.price * i.quantity, 0);
     // Доставка: до 10 000 ₸ — 1 000 ₸, от 10 000 ₸ — бесплатно (правило считает только сервер).
     // Считается по сумме ДО скидки «Вау» — подписчик не теряет бесплатную доставку из-за скидки.
     const deliveryFee = deliveryFeeFor(itemsSubtotal);
 
     // Подписка «Вау»: если у номера есть подписка (активная или ожидает оплаты) — скидка
     // на товары с меткой «Вау». Цены позиций сразу со скидкой, чтобы учёт/накладная сходились.
-    let orderItems: Array<Record<string, any>> = parsed.data.items;
+    let orderItems: Array<Record<string, any>> = lines;
     let wowDiscount = 0;
     let membershipId: string | null = null;
     const wow = await getWowSettings();
     const buyerPhone = normalizePhone(parsed.data.phone);
-    if (wow.enabled && buyerPhone) {
+    // Скидка подписчика — только ему самому, а не любому, кто впишет его номер.
+    if (wow.enabled && buyerPhone && await isOwn(req, buyerPhone)) {
       const membership = await getCurrentMembership(buyerPhone);
       if (membership) {
-        const skus = parsed.data.items.map((i) => i.sku);
+        const skus = lines.map((i) => i.sku);
         const prods: Array<{ sku: string; shopArticle: string | null; wowPercent: number | null; wowUntil: Date | null }> = await prisma.product.findMany({
           where: { OR: [{ sku: { in: skus } }, { shopArticle: { in: skus } }], wowPercent: { not: null } },
           select: { sku: true, shopArticle: true, wowPercent: true, wowUntil: true },
@@ -1160,7 +1190,7 @@ shopRouter.post('/orders', async (req, res) => {
           percentBySku.set(p.sku, pct);
           if (p.shopArticle) percentBySku.set(p.shopArticle, pct);
         }
-        const applied = applyWowToItems(parsed.data.items, percentBySku);
+        const applied = applyWowToItems(lines, percentBySku);
         if (applied.discount > 0) {
           orderItems = applied.items;
           wowDiscount = applied.discount;
@@ -1344,20 +1374,7 @@ export async function markShopOrderAsPaid(orderId: string): Promise<
   return { ok: true };
 }
 
-shopRouter.post('/orders/:id/paid', async (req, res) => {
-  try {
-    const result = await markShopOrderAsPaid(req.params.id);
-    if (!result.ok) {
-      if (result.reason === 'not_found') return res.status(404).json({ error: 'Заказ не найден' });
-      if (result.status === 'test') return res.status(409).json({ error: 'Тестовый заказ — оплата не требуется', reason: 'test_order' });
-      return res.status(409).json({ error: `Заказ уже в статусе "${result.status}" — повторно оплатить нельзя` });
-    }
-    res.json({ ok: true, status: 'paid' });
-  } catch (err: any) {
-    logger.error({ err }, '[Shop API] Ошибка подтверждения оплаты');
-    res.status(500).json({ error: 'Не удалось подтвердить оплату', details: String(err?.message ?? err) });
-  }
-});
+// Оплату подтверждает только админка (кнопка «Отметить оплаченным»), позже — банк. Из приложения этого сделать нельзя.
 
 /** Сравнение телефонов только по цифрам (последние 10) — терпимо к
  *  разным форматам записи (+7 xxx, 8xxx, пробелы/дефисы и т.п.). */
@@ -1399,13 +1416,8 @@ function phonesMatch(a: string, b: string): boolean {
  */
 shopRouter.post('/orders/:id/cancel', async (req, res) => {
   try {
-    const order = await prisma.shopOrder.findUnique({ where: { id: req.params.id } });
-    if (!order) return res.status(404).json({ error: 'Заказ не найден' });
-
-    const phone = String(req.body?.phone ?? '');
-    if (!phone || !phonesMatch(phone, order.phone)) {
-      return res.status(403).json({ error: 'Номер телефона не совпадает с заказом' });
-    }
+    const order = await ownOrderOr(req, res);
+    if (!order) return;
 
     if (order.status !== 'pending_payment' && order.status !== 'paid') {
       return res.status(409).json({ error: 'уже нельзя отменить' });
@@ -1448,12 +1460,8 @@ shopRouter.post('/orders/:id/cancel', async (req, res) => {
  */
 shopRouter.post('/orders/:id/hide', async (req, res) => {
   try {
-    const order = await prisma.shopOrder.findUnique({ where: { id: req.params.id } });
-    if (!order) return res.status(404).json({ error: 'Заказ не найден' });
-    const phone = String(req.body?.phone ?? '');
-    if (!phone || !phonesMatch(phone, order.phone)) {
-      return res.status(403).json({ error: 'Номер телефона не совпадает с заказом' });
-    }
+    const order = await ownOrderOr(req, res);
+    if (!order) return;
     if (order.status !== 'delivered' && order.status !== 'cancelled') {
       return res.status(409).json({ error: 'Убрать из списка можно только полученный или отменённый заказ' });
     }
@@ -1462,20 +1470,6 @@ shopRouter.post('/orders/:id/hide', async (req, res) => {
   } catch (err: any) {
     logger.error({ err }, '[Shop API] Ошибка скрытия заказа');
     res.status(500).json({ error: 'Не удалось убрать заказ из списка', details: String(err?.message ?? err) });
-  }
-});
-
-/**
- * Служебная проверка настройки Telegram — под тем же x-app-key, что и весь
- * /api/shop/*. Тело не нужно. Токен в ответе никогда не отдаётся.
- */
-shopRouter.post('/telegram-test', async (_req, res) => {
-  try {
-    const result = await sendTelegramTestMessage();
-    res.json(result);
-  } catch (err: any) {
-    logger.error({ err }, '[Telegram] /telegram-test упал');
-    res.json({ ok: false, chatCount: 0, error: 'unexpected_error' });
   }
 });
 
@@ -1492,6 +1486,10 @@ shopRouter.get('/orders', async (req, res) => {
   try {
     const phone = String(req.query.phone ?? '');
     if (!phone) return res.status(400).json({ error: 'Не указан номер телефона' });
+    // Код выдачи, адрес и чеки — только вошедшему со своего номера. Приложениям до 4.66, которые токен здесь
+    // не шлют, отдаём список без них.
+    const own = await isOwn(req, phone);
+    if (!own && tooMany(req, 'orders-legacy', 60, 3600_000)) return res.status(429).json({ error: 'Слишком часто, попробуйте позже' });
 
     const allOrders = await prisma.shopOrder.findMany({ orderBy: { createdAt: 'desc' } });
     // Сравнение строго через phonesMatch — чужой заказ никогда не пройдёт
@@ -1538,7 +1536,7 @@ shopRouter.get('/orders', async (req, res) => {
       id: o.id,
       number: o.number,
       status: o.status,
-      pickupCode: o.pickupCode,
+      pickupCode: own ? o.pickupCode : null,
       total: o.total,
       deliveryFee: deliveryFeeOfOrder(o.total, parsedItems.get(o.id) ?? []),
       wowDiscount: o.wowDiscount ?? 0,
@@ -1548,15 +1546,15 @@ shopRouter.get('/orders', async (req, res) => {
       })),
       createdAt: o.createdAt,
       delivery: buildDelivery(o),
-      city: o.city,
-      street: o.street,
-      house: o.house,
-      apartment: o.apartment,
-      entrance: o.entrance,
-      floor: o.floor,
-      intercom: o.intercom,
-      receiptUrl: receiptOf(o.id, 'sell'),
-      returnReceiptUrl: receiptOf(o.id, 'return'),
+      city: own ? o.city : '',
+      street: own ? o.street : '',
+      house: own ? o.house : '',
+      apartment: own ? o.apartment : null,
+      entrance: own ? o.entrance : null,
+      floor: own ? o.floor : null,
+      intercom: own ? o.intercom : null,
+      receiptUrl: own ? receiptOf(o.id, 'sell') : undefined,
+      returnReceiptUrl: own ? receiptOf(o.id, 'return') : undefined,
     })));
   } catch (err: any) {
     logger.error({ err }, '[Shop API] Ошибка получения списка заказов по телефону');
@@ -1582,7 +1580,7 @@ shopRouter.get('/orders/:id', async (req, res) => {
     res.json({
       number: order.number,
       status: order.status,
-      pickupCode: order.pickupCode,
+      pickupCode: (await isOwn(req, order.phone)) ? order.pickupCode : null,
       total: order.total,
       items: JSON.parse(order.items),
       createdAt: order.createdAt,
@@ -1599,12 +1597,8 @@ shopRouter.get('/orders/:id', async (req, res) => {
  */
 shopRouter.get('/orders/:id/waybill', async (req, res) => {
   try {
-    const order = await prisma.shopOrder.findUnique({ where: { id: req.params.id } });
-    if (!order) return res.status(404).json({ error: 'Заказ не найден' });
-    const phone = String(req.query.phone ?? '');
-    if (!phone || !phonesMatch(phone, order.phone)) {
-      return res.status(403).json({ error: 'Номер телефона не совпадает с заказом' });
-    }
+    const order = await ownOrderOr(req, res);
+    if (!order) return;
 
     let items: WaybillOrderItem[] = [];
     try {
@@ -2208,10 +2202,6 @@ shopRouter.post('/profile/push-token', async (req, res) => {
 // --- Код входа покупателя -------------------------------------------------------------------------
 const LOGIN_CODE_TTL_MS = 5 * 60_000;
 const LOGIN_CODE_RESEND_MS = 30_000;
-const LOGIN_CODE_MAX_ATTEMPTS = 5;
-
-const loginCodeHash = (phone: string, code: string) =>
-  createHmac('sha256', env.shopAppKey || 'no-key').update(`${phone}:${code}`).digest('hex');
 
 /**
  * ТЕСТОВЫЕ НОМЕРА для проверяющих Google Play / App Store: LOGIN_TEST_CODES="77000000001:4821,77005556677:1234" —
@@ -2234,8 +2224,10 @@ export const isTestPhone = (rawPhone: string | null | undefined): boolean => {
 };
 export const TEST_ORDER_MARK = '🧪 ТЕСТ — проверка Google Play / App Store, не отправлять';
 
+const sendRefusal = (res: any, r: Refusal) => res.status(r.status).json({ error: r.error, reason: r.reason, ...(r.retryAfter ? { retryAfter: r.retryAfter } : {}) });
+
 const loginCodeRequestSchema = z.object({ phone: z.string().min(1), channel: z.enum(['auto', 'whatsapp']).optional() });
-const loginCodeVerifySchema = z.object({ phone: z.string().min(1), code: z.string().regex(/^\d{4}$/) });
+const loginCodeVerifySchema = z.object({ phone: z.string().min(1), code: z.string().regex(/^(\d{4}|\d{6})$/) });
 
 /**
  * Запрос кода входа. Код создаёт СЕРВЕР и доставляет его владельцу введённого номера:
@@ -2257,14 +2249,17 @@ shopRouter.post('/auth/request-code', async (req, res) => {
       const wait = Math.ceil((LOGIN_CODE_RESEND_MS - (Date.now() - existing.sentAt.getTime())) / 1000);
       return res.status(429).json({ error: `Код уже отправлен. Повторить можно через ${wait} с`, reason: 'too_soon', retryAfter: wait });
     }
+    const refusal = await maySend(phone, req, isTestPhone(phone));
+    if (refusal) return sendRefusal(res, refusal);
+    const digits = codeDigits(req);
     // Тестовый номер (для проверяющих Google/Apple) — заранее известный код, но только для SMS-входа:
     // по кнопке «Получить код в WhatsApp» код по-настоящему уходит в WhatsApp.
     const testCode = parsed.data.channel === 'whatsapp' ? null : loginTestCode(phone);
     if (testCode) {
-      const tdata = { codeHash: loginCodeHash(phone, testCode), expiresAt: new Date(Date.now() + LOGIN_CODE_TTL_MS), attempts: 0, sentAt: new Date() };
+      const tdata = { codeHash: codeHash(phone, testCode), expiresAt: new Date(Date.now() + LOGIN_CODE_TTL_MS), attempts: 0, sentAt: new Date() };
       await prisma.shopLoginCode.upsert({ where: { phone }, update: tdata, create: { phone, ...tdata } });
       logger.warn({ phone: phone.slice(-4) }, '[LoginCode] тестовый номер: код заранее известен, SMS/пуш не отправляются');
-      return res.json({ ok: true, expiresIn: Math.round(LOGIN_CODE_TTL_MS / 1000), sms: false, push: false, test: true });
+      return res.json({ ok: true, expiresIn: Math.round(LOGIN_CODE_TTL_MS / 1000), sms: false, push: false, test: true, digits: 4 });
     }
     // Код в WhatsApp (платно, ~9–10 ₸): только по кнопке «Получить код в WhatsApp» и только с одобренным шаблоном.
     if (parsed.data.channel === 'whatsapp') {
@@ -2277,8 +2272,8 @@ shopRouter.post('/auth/request-code', async (req, res) => {
         logger.error({ limit: waOtpDailyLimit() }, '[WaOtp] достигнут суточный лимит кодов в WhatsApp');
         return res.status(503).json({ error: 'Код в WhatsApp сейчас недоступен. Войдите другим способом', reason: 'wa_daily_limit' });
       }
-      const waCode = String(randomInt(1000, 10000));
-      const waData = { codeHash: loginCodeHash(phone, waCode), expiresAt: new Date(Date.now() + LOGIN_CODE_TTL_MS), attempts: 0, sentAt: new Date() };
+      const waCode = newCode(digits);
+      const waData = { codeHash: codeHash(phone, waCode), expiresAt: new Date(Date.now() + LOGIN_CODE_TTL_MS), attempts: 0, sentAt: new Date() };
       await prisma.shopLoginCode.upsert({ where: { phone }, update: waData, create: { phone, ...waData } });
       const deliveryId = await sendWaOtpTracked(phone, waCode);
       if (!deliveryId) {
@@ -2286,11 +2281,11 @@ shopRouter.post('/auth/request-code', async (req, res) => {
         return res.status(502).json({ error: 'Не удалось отправить код в WhatsApp. Проверьте, что на этом номере есть WhatsApp, или войдите другим способом', reason: 'wa_failed' });
       }
       logger.info({ phone: phone.slice(-4) }, '[WaOtp] код отправлен в WhatsApp');
-      return res.json({ ok: true, expiresIn: Math.round(LOGIN_CODE_TTL_MS / 1000), sms: false, push: false, whatsapp: true, deliveryId });
+      return res.json({ ok: true, expiresIn: Math.round(LOGIN_CODE_TTL_MS / 1000), sms: false, push: false, whatsapp: true, deliveryId, digits });
     }
     const device = await prisma.shopCustomerPushToken.findUnique({ where: { phone } });
-    const code = String(randomInt(1000, 10000));
-    const data = { codeHash: loginCodeHash(phone, code), expiresAt: new Date(Date.now() + LOGIN_CODE_TTL_MS), attempts: 0, sentAt: new Date() };
+    const code = newCode(digits);
+    const data = { codeHash: codeHash(phone, code), expiresAt: new Date(Date.now() + LOGIN_CODE_TTL_MS), attempts: 0, sentAt: new Date() };
     await prisma.shopLoginCode.upsert({ where: { phone }, update: data, create: { phone, ...data } });
 
     // Пуш бесплатный — сначала он. SMS (платное) уходит только когда пуша нет: номер входит впервые,
@@ -2316,7 +2311,7 @@ shopRouter.post('/auth/request-code', async (req, res) => {
       return res.status(502).json({ error: 'Не удалось отправить код на этот номер. Проверьте номер и попробуйте ещё раз', reason: 'delivery_failed' });
     }
     logger.info({ phone: phone.slice(-4), sms: smsOk, push: pushOk }, '[LoginCode] код отправлен');
-    res.json({ ok: true, expiresIn: Math.round(LOGIN_CODE_TTL_MS / 1000), sms: smsOk, push: pushOk });
+    res.json({ ok: true, expiresIn: Math.round(LOGIN_CODE_TTL_MS / 1000), sms: smsOk, push: pushOk, digits });
   } catch (err: any) {
     logger.error({ err }, '[LoginCode] POST /auth/request-code упал');
     res.status(500).json({ error: 'Не удалось отправить код', details: String(err?.message ?? err) });
@@ -2373,7 +2368,7 @@ shopRouter.post('/auth/wa/check', async (req, res) => {
   }
 });
 
-/** Проверка кода входа: 5 попыток на код, срок 5 минут, после успеха код сгорает. */
+/** Проверка кода входа: 3 попытки, потом пауза (loginGuard.service.ts); срок 5 минут, после успеха код сгорает. */
 shopRouter.post('/auth/verify-code', async (req, res) => {
   const parsed = loginCodeVerifySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные', reason: 'wrong_code' });
@@ -2381,20 +2376,8 @@ shopRouter.post('/auth/verify-code', async (req, res) => {
   if (!phone) return res.status(400).json({ error: 'Некорректный номер телефона', reason: 'invalid_phone' });
 
   try {
-    const row = await prisma.shopLoginCode.findUnique({ where: { phone } });
-    if (!row || row.expiresAt.getTime() < Date.now()) {
-      return res.status(400).json({ error: 'Код истёк или не запрашивался. Запросите новый', reason: 'expired' });
-    }
-    if (row.attempts >= LOGIN_CODE_MAX_ATTEMPTS) {
-      return res.status(429).json({ error: 'Слишком много попыток. Запросите новый код', reason: 'too_many' });
-    }
-    const given = Buffer.from(loginCodeHash(phone, parsed.data.code));
-    const stored = Buffer.from(row.codeHash);
-    if (given.length !== stored.length || !timingSafeEqual(given, stored)) {
-      await prisma.shopLoginCode.update({ where: { phone }, data: { attempts: row.attempts + 1 } });
-      return res.status(400).json({ error: 'Неверный код', reason: 'wrong_code' });
-    }
-    await prisma.shopLoginCode.deleteMany({ where: { phone } });
+    const refusal = await checkCode(phone, parsed.data.code, req);
+    if (refusal) return sendRefusal(res, refusal);
     res.json({ ok: true, token: await issueCustomerToken(phone) });
   } catch (err: any) {
     logger.error({ err }, '[LoginCode] POST /auth/verify-code упал');
@@ -2428,7 +2411,7 @@ shopRouter.post('/me/avatar', async (req, res) => {
   try { res.json(await putAvatar(phone, String(req.body?.contentType ?? ''), String(req.body?.dataBase64 ?? ''))); } catch (err) { sendErr(res, err, 'фото'); }
 });
 
-const deleteAccountSchema = z.object({ phone: z.string().min(1), code: z.string().regex(/^\d{4}$/) });
+const deleteAccountSchema = z.object({ phone: z.string().min(1), code: z.string().regex(/^(\d{4}|\d{6})$/) });
 
 /**
  * Удаление аккаунта из приложения (требование Google Play). Покупатель сначала запрашивает обычный код
@@ -2445,22 +2428,10 @@ shopRouter.post('/auth/delete-account', async (req, res) => {
     return res.status(403).json({ error: 'Тестовый аккаунт удалить нельзя', reason: 'test_account' });
   }
   try {
-    const row = await prisma.shopLoginCode.findUnique({ where: { phone } });
-    if (!row || row.expiresAt.getTime() < Date.now()) {
-      return res.status(400).json({ error: 'Код истёк или не запрашивался. Запросите новый', reason: 'expired' });
-    }
-    if (row.attempts >= LOGIN_CODE_MAX_ATTEMPTS) {
-      return res.status(429).json({ error: 'Слишком много попыток. Запросите новый код', reason: 'too_many' });
-    }
-    const given = Buffer.from(loginCodeHash(phone, parsed.data.code));
-    const stored = Buffer.from(row.codeHash);
-    if (given.length !== stored.length || !timingSafeEqual(given, stored)) {
-      await prisma.shopLoginCode.update({ where: { phone }, data: { attempts: row.attempts + 1 } });
-      return res.status(400).json({ error: 'Неверный код', reason: 'wrong_code' });
-    }
+    const refusal = await checkCode(phone, parsed.data.code, req);
+    if (refusal) return sendRefusal(res, refusal);
     const roles = await businessRolesOf(phone);
     if (roles.length) {
-      await prisma.shopLoginCode.deleteMany({ where: { phone } });
       return res.status(409).json({
         error: 'У вас есть магазин во «Дворе», профиль креатора или курьера. Напишите на aslantuskeev@gmail.com — удалим вручную',
         reason: 'has_business', roles,
@@ -2566,9 +2537,11 @@ shopRouter.post('/courier/deliver', ownPhoneOnly, async (req, res) => {
       return res.status(423).json({ error: 'Курьер заблокирован из-за превышения числа неверных попыток' });
     }
 
+    // Попытку занимаем до сравнения, чтобы одновременные запросы не давали лишних попыток.
+    const took = await prisma.shopOrder.updateMany({ where: { id: order.id, codeAttempts: { lt: CODE_MAX_ATTEMPTS } }, data: { codeAttempts: { increment: 1 } } });
+    if (!took.count) return res.status(423).json({ error: 'Курьер заблокирован из-за превышения числа неверных попыток' });
     if (order.pickupCode !== parsed.data.code) {
       const attempts = order.codeAttempts + 1;
-      await prisma.shopOrder.update({ where: { id: order.id }, data: { codeAttempts: attempts } });
       if (attempts >= CODE_MAX_ATTEMPTS) {
         await prisma.courier.update({ where: { id: courier.id }, data: { active: false } });
         return res.status(423).json({ error: 'Код неверный. Попытки исчерпаны — курьер заблокирован.' });
@@ -2817,7 +2790,7 @@ const wowSubscribeSchema = z.object({ phone: z.string().min(1), name: z.string()
  * «Получить скидку и оплатить»: создаёт подписку в ожидании оплаты (или возвращает уже
  * существующую — повторное нажатие не плодит строки). Скидка в заказах работает сразу.
  */
-shopRouter.post('/wow/subscribe', async (req, res) => {
+shopRouter.post('/wow/subscribe', ownPhoneOnly, async (req, res) => {
   const parsed = wowSubscribeSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Неверные данные' });
   const phone = normalizePhone(parsed.data.phone);
@@ -2844,7 +2817,7 @@ shopRouter.post('/wow/subscribe', async (req, res) => {
  *  - оплачена, но покупок со скидкой не было → скидка выключается сразу, деньги вернёт админ (refund_requested);
  *  - покупки со скидкой были → денег не возвращаем, подписка работает до конца месяца и не продлевается.
  */
-shopRouter.post('/wow/cancel', async (req, res) => {
+shopRouter.post('/wow/cancel', ownPhoneOnly, async (req, res) => {
   const phone = normalizePhone(String(req.body?.phone ?? ''));
   if (!phone) return res.status(400).json({ error: 'Некорректный номер телефона' });
   try {

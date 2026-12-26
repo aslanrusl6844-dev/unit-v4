@@ -5,6 +5,7 @@ import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { bearer, sessions } from './ownToken';
 
 const APP_KEY = randomBytes(8).toString('hex');
 process.env.DATABASE_URL = 'postgresql://stub:stub@127.0.0.1:1/none';
@@ -32,6 +33,7 @@ function matchMember(m: Row, w: Row = {}) {
   return true;
 }
 const stub: Row = {
+  shopCustomerSession: sessions,
   wowSettings: {
     findUnique: async () => settings,
     upsert: async (a: Row) => { settings = { ...(settings ?? { id: 'main', enabled: false, monthlyPrice: 2990, defaultPercent: 5, payInstructions: null }), ...(settings ? a.update : a.create) }; return settings; },
@@ -81,7 +83,7 @@ let server: http.Server;
 function call(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? '' : JSON.stringify(body);
-    const r = http.request({ host: '127.0.0.1', port, method, path, headers: { 'x-app-key': APP_KEY, 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) } }, (res) => {
+    const r = http.request({ host: '127.0.0.1', port, method, path, headers: { 'x-app-key': APP_KEY, authorization: bearer('77005550011'), 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) } }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
