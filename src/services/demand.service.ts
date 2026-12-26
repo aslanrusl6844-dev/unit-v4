@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
-import { CatalogItem, DEFAULT_MODEL, loadCatalog, looseKey, tokens } from './assistant.service';
+import { aiFetch, chatModel } from './assistantAi.service';
+import { CatalogItem, loadCatalog, looseKey, tokens } from './assistant.service';
 import { callJson } from './assistantPhoto.service';
 import { normalizeKzCity } from './shopAnalytics.service';
 import type { ReminderRow } from './productReminder.service';
@@ -81,7 +82,7 @@ export type ChatAsk = z.infer<typeof askSchema>['items'][number];
 /** Какой товар просили и нашёлся ли он. Ошибка здесь покупателю не видна. */
 export async function readChatAsk(o: { apiKey: string; questions: string[]; reply: string; shown: string[]; fetchImpl?: typeof fetch }): Promise<ChatAsk[]> {
   try {
-    const r = await callJson({ apiKey: o.apiKey, models: [DEFAULT_MODEL], fetchImpl: o.fetchImpl }, ASK_PROMPT, [{
+    const r = await callJson({ apiKey: o.apiKey, models: [chatModel()], fetchImpl: aiFetch(o.fetchImpl) }, ASK_PROMPT, [{
       type: 'text',
       text: JSON.stringify({ 'сообщения покупателя': o.questions.slice(-3).map((q) => maskPersonal(q).slice(0, 400)), 'ответ помощника': o.reply.slice(0, 600), 'показанные товары': o.shown.slice(0, 6) }),
     }], askSchema, 400);
@@ -101,16 +102,18 @@ export async function saveChatAsk(items: ChatAsk[], o: { source?: 'chat' | 'voic
 
 // ------------------------------------------------------------------ отчёт
 export type StockStatus = 'yes' | 'out' | 'similar' | 'no';
-export function catalogStatus(items: CatalogItem[], name: string): 'yes' | 'out' | null {
-  const q = demandKey(name).split(' ').filter(Boolean);
-  if (!q.length) return null;
-  const hits = items.filter((p) => {
-    const have = demandKey([p.name, p.category, p.subcategory, p.type, p.brand, ...(p.showcases ?? [])].filter(Boolean).join(' ')).split(' ');
-    return q.every((t) => have.some((h) => h === t || (t.length >= 4 && h.startsWith(t))));
-  });
-  if (!hits.length) return null;
-  return hits.some((p) => p.stock == null || p.stock > 0) ? 'yes' : 'out';
+/** Каталог разбирается один раз на весь отчёт. */
+export function stockOf(items: CatalogItem[]): (name: string) => 'yes' | 'out' | null {
+  const ready = items.map((p) => ({ on: p.stock == null || p.stock > 0, have: demandKey([p.name, p.category, p.subcategory, p.type, p.brand, ...(p.showcases ?? [])].filter(Boolean).join(' ')).split(' ') }));
+  return (name) => {
+    const q = demandKey(name).split(' ').filter(Boolean);
+    if (!q.length) return null;
+    const hits = ready.filter((p) => q.every((t) => p.have.some((h) => h === t || (t.length >= 4 && h.startsWith(t)))));
+    if (!hits.length) return null;
+    return hits.some((p) => p.on) ? 'yes' : 'out';
+  };
 }
+export const catalogStatus = (items: CatalogItem[], name: string) => stockOf(items)(name);
 
 export const DEMAND_SOURCES = ['search', 'chat', 'voice', 'photo'] as const;
 export const NO_CITY = 'Город не указан';
@@ -119,39 +122,46 @@ export interface DemandRow { name: string; status: StockStatus; total: number; c
 export async function demandReport(from: string, to: string): Promise<{ from: string; to: string; since: string | null; rows: DemandRow[]; reminders: ReminderRow[] }> {
   const { since, till } = rangeOf(from, to);
   const at = { gte: since, lte: till };
-  const [searches, asks, first, catalog, reminders] = await Promise.all([
-    prisma.shopEvent.findMany({ where: { type: 'search', createdAt: at }, select: { query: true, city: true, resultsCount: true, createdAt: true }, orderBy: { createdAt: 'desc' }, take: 50_000 }),
-    prisma.demandAsk.findMany({ where: { createdAt: at }, orderBy: { createdAt: 'desc' }, take: 50_000 }),
+  const [searches, asks, said, first, catalog, reminders] = await Promise.all([
+    // Считает база: одинаковые запросы приходят одной строкой с числом, поэтому ничего не обрезаем и при сотнях тысяч запросов.
+    prisma.shopEvent.groupBy({ by: ['query', 'city', 'resultsCount'], where: { type: 'search', createdAt: at }, _count: { _all: true }, _max: { createdAt: true } }),
+    prisma.demandAsk.groupBy({ by: ['source', 'product', 'city', 'found'], where: { createdAt: at }, _count: { _all: true }, _max: { createdAt: true } }),
+    prisma.demandAsk.findMany({ where: { createdAt: at, phrase: { not: null } }, orderBy: { createdAt: 'desc' }, take: 5000, select: { product: true, phrase: true } }),
     prisma.demandAsk.findFirst({ orderBy: { createdAt: 'asc' }, select: { createdAt: true } }),
     loadCatalog(),
     import('./productReminder.service').then((m) => m.reminderReport(since, till, (c) => cityFrom(c ?? '') ?? NO_CITY)),
   ]);
   type Acc = { names: Map<string, number>; cells: Map<string, number>; phrases: Set<string>; total: number; last: Date; found: Found | null };
   const map = new Map<string, Acc>();
-  const add = (name: string, city: string | null, source: string, when: Date, found: Found | null, phrase: string | null, weight: number) => {
-    const key = demandKey(name);
+  const keys = new Map<string, string>();
+  const keyOf = (name: string) => { let k = keys.get(name); if (k === undefined) { k = demandKey(name); keys.set(name, k); } return k; };
+  const add = (name: string, city: string | null, source: string, when: Date, found: Found | null, n: number, weight: number) => {
+    const key = keyOf(name);
     if (!key) return;
     const a = map.get(key) ?? { names: new Map(), cells: new Map(), phrases: new Set(), total: 0, last: new Date(0), found: null };
     map.set(key, a);
-    a.total += 1;
-    a.names.set(name, (a.names.get(name) ?? 0) + weight);
+    a.total += n;
+    a.names.set(name, (a.names.get(name) ?? 0) + n * weight);
     const c = `${cityFrom(city ?? '') ?? NO_CITY}\n${source}`;
-    a.cells.set(c, (a.cells.get(c) ?? 0) + 1);
-    if (phrase && a.phrases.size < 5) a.phrases.add(phrase);
+    a.cells.set(c, (a.cells.get(c) ?? 0) + n);
     if (when > a.last && found) { a.last = when; a.found = found; }
   };
   // Название, которое подобрал Баурсак, аккуратнее набранного в поиске, поэтому весит больше.
-  for (const a of asks) add(a.product, a.city, a.source, a.createdAt, a.found as Found, a.phrase, 1000);
+  for (const a of asks) add(a.product, a.city, a.source, a._max.createdAt!, a.found as Found, a._count._all, 1000);
+  let i = 0;
   for (const e of searches) {
+    if (++i % 2000 === 0) await new Promise((r) => setImmediate(r)); // не задерживаем покупателей
     const q = maskPersonal(String(e.query ?? '')).slice(0, 60);
     if (q.length < 2 || q === '…' || q.toLowerCase() === 'photo') continue; // photo — снимок без распознанного названия
-    add(q, e.city, 'search', e.createdAt, e.resultsCount == null ? null : e.resultsCount > 0 ? 'yes' : 'no', null, 1);
+    add(q, e.city, 'search', e._max.createdAt!, e.resultsCount == null ? null : e.resultsCount > 0 ? 'yes' : 'no', e._count._all, 1);
   }
+  for (const p of said) { const a = map.get(keyOf(p.product)); if (a && a.phrases.size < 5) a.phrases.add(p.phrase!); }
+  const stock = stockOf(catalog.items);
   const rows = [...map.values()].sort((a, b) => b.total - a.total).slice(0, 300).map((a): DemandRow => {
     const name = [...a.names.entries()].sort((x, y) => y[1] - x[1])[0][0];
     return {
       name: name.charAt(0) === name.charAt(0).toLowerCase() && !/^i[A-Z]/.test(name) ? name.charAt(0).toUpperCase() + name.slice(1) : name,
-      status: catalogStatus(catalog.items, name) ?? (a.found === 'yes' ? 'yes' : a.found === 'similar' ? 'similar' : 'no'),
+      status: stock(name) ?? (a.found === 'yes' ? 'yes' : a.found === 'similar' ? 'similar' : 'no'),
       total: a.total,
       cells: [...a.cells.entries()].map(([k, count]) => { const [city, source] = k.split('\n'); return { city, source, count }; }),
       phrases: [...a.phrases],

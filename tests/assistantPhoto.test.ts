@@ -16,7 +16,7 @@ const items = [
   it('4', 'Кроссовки белые', { category: 'Обувь', type: 'Кроссовки' }),
 ];
 const catalog = { items, showcases: [] };
-const seen = (x: any) => ({ verdict: 'product', brand: '', name: '', kind: '', volume: '', color: '', material: '', features: [], words: [], ...x });
+const seen = (x: any) => ({ verdict: 'product', brand: '', name: '', kind: '', title: '', volume: '', color: '', material: '', features: [], words: [], ...x });
 /** Поддельный Claude: отвечает по очереди, запоминает запросы. */
 function fake(replies: any[]) {
   const calls: any[] = [];
@@ -126,4 +126,12 @@ test('POST /photo: без ключа приложения — 401; не фото
     srv.close(); env.shopAppKey = oldKey; process.env.ANTHROPIC_API_KEY = oldApi ?? '';
     if (oldApi === undefined) delete process.env.ANTHROPIC_API_KEY;
   }
+});
+
+test('название для аналитики и напоминания — понятное, а не с упаковки', async () => {
+  assert.equal(S.photoTitle(seen({ name: 'Sunscreen Series 50 Lotion A+B', brand: 'UAZAN', kind: 'Лосьон', title: 'Солнцезащитный лосьон UAZAN SPF 50' })), 'Солнцезащитный лосьон UAZAN SPF 50');
+  assert.equal(S.photoTitle(seen({ name: 'CT-8822', kind: 'Триммер' })), 'Триммер');
+  assert.equal(S.photoTitle(seen({ name: 'CT-8822' })), 'CT-8822');
+  const { a } = await run([seen({ name: 'Series 50', brand: 'UAZAN', title: 'Лосьон UAZAN' }), { same: [], similar: [], reply: 'Нет', quick: [] }]);
+  assert.deepEqual([a.product, a.label], ['Лосьон UAZAN', 'UAZAN Series 50']);
 });

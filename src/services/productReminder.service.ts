@@ -5,7 +5,7 @@ import { sendBroadcast } from './pushBroadcast.service';
 import { isQuietHour } from './yardNews.service';
 import { yardDistanceMeters, yardShopIsLive, yardShopRadius } from './yard.service';
 import { maskPersonal } from './demand.service';
-import { Wanted, matches, memoryLabel, memoryOf, parseWanted, wantedKey } from './reminderMatch';
+import { ReadyOffer, ReadyWanted, Wanted, fits, memoryLabel, memoryOf, parseWanted, readyOffer, readyWanted, wantedKey } from './reminderMatch';
 
 export const MAX_REMINDERS = 10;
 export const REMINDER_SOURCES = ['search', 'product', 'chat', 'voice', 'photo'] as const;
@@ -54,12 +54,34 @@ export async function onSaleNow(): Promise<Offered[]> {
 }
 
 type Row = Wanted & { id: string; productId?: string | null; lat?: number | null; lng?: number | null };
-export function suitable(r: Row, all: Offered[]): Offered[] {
-  return all.filter((o) => {
-    if (r.productId) return o.productId === r.productId && !(r.maxPrice && o.price > r.maxPrice);
+/** Всё, что продаётся, с указателем «слово → товары»: просьба смотрит только на товары со своим словом. */
+export class OnSale {
+  private byWord = new Map<string, number[]>();
+  private byId = new Map<string, Offered>();
+  private ready: ReadyOffer[];
+  private wanted = new Map<string, ReadyWanted>();
+  constructor(readonly all: Offered[]) {
+    this.ready = all.map(readyOffer);
+    this.ready.forEach((o, i) => o.have.forEach((t) => { const l = this.byWord.get(t); if (l) l.push(i); else this.byWord.set(t, [i]); }));
+    all.forEach((o) => { if (o.productId) this.byId.set(o.productId, o); });
+  }
+  product(id: string): Offered[] { const o = this.byId.get(id); return o ? [o] : []; }
+  find(r: Row): Offered[] {
+    const key = `${r.query}\n${r.memory ?? ''}\n${r.without ?? ''}`;
+    let w = this.wanted.get(key);
+    if (!w) { w = readyWanted(r); if (this.wanted.size < 50_000) this.wanted.set(key, w); }
+    let short: number[] | undefined;
+    for (const t of w.tokens) { const l = this.byWord.get(t); if (!l) return []; if (!short || l.length < short.length) short = l; }
+    const ready = w;
+    return (short ?? []).filter((i) => fits(ready, r.maxPrice, this.ready[i])).map((i) => this.all[i]);
+  }
+}
+export function suitable(r: Row, sale: OnSale): Offered[] {
+  return (r.productId ? sale.product(r.productId) : sale.find(r)).filter((o) => {
+    if (r.productId) return !(r.maxPrice && o.price > r.maxPrice);
     // Товар «Двора» продаётся только рядом с магазином: без точки покупателя не зовём.
     if (o.shopId && (r.lat == null || r.lng == null || yardDistanceMeters(r.lat, r.lng, o.lat!, o.lng!) > o.radius!)) return false;
-    return matches(r, o);
+    return true;
   });
 }
 
@@ -76,7 +98,7 @@ export async function listReminders(phone: string) {
 
 /** Запомнить то, что уже продаётся: о нём не сообщаем, только о новом. */
 async function setBaseline(r: Row, all: Offered[]): Promise<Offered[]> {
-  const now = suitable(r, all);
+  const now = suitable(r, new OnSale(all));
   await prisma.productReminderHit.deleteMany({ where: { reminderId: r.id, baseline: true } });
   if (now.length) await prisma.productReminderHit.createMany({ data: now.map((o) => ({ reminderId: r.id, ref: o.ref, sku: o.sku, shopId: o.shopId, name: o.name, price: o.price, image: o.image, baseline: true })), skipDuplicates: true });
   return now;
@@ -100,7 +122,7 @@ export async function addReminder(phone: string, a: NewReminder) {
   };
   const key = wantedKey(data.query, data.memory, productId);
   const old = await prisma.productReminder.findUnique({ where: { phone_key: { phone, key } } });
-  if (old && !old.removedAt) return { reminder: view({ ...old, hits: [] }), already: true, available: suitable(old, await onSaleNow()).slice(0, 6).map(cardOf) };
+  if (old && !old.removedAt) return { reminder: view({ ...old, hits: [] }), already: true, available: suitable(old, new OnSale(await onSaleNow())).slice(0, 6).map(cardOf) };
   if (await prisma.productReminder.count({ where: { phone, removedAt: null } }) >= MAX_REMINDERS) return { error: `Можно ждать не больше ${MAX_REMINDERS} товаров. Уберите ненужное в профиле`, reason: 'limit', status: 409 };
   if (old) await prisma.productReminderHit.deleteMany({ where: { reminderId: old.id } });
   const row = await prisma.productReminder.upsert({ where: { phone_key: { phone, key } }, create: { phone, key, ...data }, update: { ...data, removedAt: null, createdAt: new Date(), lastPushAt: null } });
@@ -153,18 +175,42 @@ export interface CheckResult { reminders: number; found: number; pushed: number 
 /** Сверить все просьбы с тем, что продаётся. Об одном товаре говорим один раз. */
 export async function checkReminders(now = new Date()): Promise<CheckResult> {
   const res: CheckResult = { reminders: 0, found: 0, pushed: 0 };
-  const rows: any[] = await prisma.productReminder.findMany({ where: { removedAt: null }, include: { hits: { select: { ref: true } } } });
-  res.reminders = rows.length;
-  if (!rows.length) return res;
-  const all = await onSaleNow();
   const quiet = isQuietHour(now);
   // Человек ждёт «айфон» и «iPhone 17»: один товар подошёл под обе просьбы — уведомление одно.
   const told = new Set<string>();
-  for (const r of rows) {
-    if (r.lastPushAt && +now - +r.lastPushAt < PAUSE_MS) continue;
-    const known = new Set(r.hits.map((h: any) => h.ref));
-    const fresh = suitable(r, all).filter((o) => !known.has(o.ref));
-    if (!fresh.length) continue;
+  let sale: OnSale | null = null;
+  // Порциями и с передышкой: даже 50 000 просьб не задерживают покупателей.
+  for (let cursor = ''; ;) {
+    const page: any[] = await prisma.productReminder.findMany({ where: { removedAt: null }, orderBy: { id: 'asc' }, take: PAGE, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}) });
+    if (!page.length) break;
+    res.reminders += page.length;
+    cursor = page[page.length - 1].id;
+    sale ??= new OnSale(await onSaleNow());
+    const found = new Map<string, Offered[]>();
+    for (const r of page) {
+      if (r.lastPushAt && +now - +r.lastPushAt < PAUSE_MS) continue;
+      const s = suitable(r, sale);
+      if (s.length) found.set(r.id, s);
+    }
+    const seen = new Set<string>();
+    if (found.size) for (const h of await prisma.productReminderHit.findMany({ where: { reminderId: { in: [...found.keys()] } }, select: { reminderId: true, ref: true } })) seen.add(`${h.reminderId} ${h.ref}`);
+    // Уведомления — по 20 разом; просьбы одного человека по очереди, чтобы не написать об одном товаре дважды.
+    const people = new Map<string, Array<() => Promise<void>>>();
+    for (const r of page) {
+      const fresh = (found.get(r.id) ?? []).filter((o) => !seen.has(`${r.id} ${o.ref}`));
+      if (fresh.length) people.set(r.phone, [...(people.get(r.phone) ?? []), () => tell(r, fresh, now, quiet, told, res)]);
+    }
+    const queue = [...people.values()];
+    await Promise.all(Array.from({ length: Math.min(20, queue.length) }, async () => { for (let q = queue.shift(); q; q = queue.shift()) for (const send of q) await send(); }));
+    if (page.length < PAGE) break;
+    await new Promise((r) => setImmediate(r));
+  }
+  if (res.found) logger.info(res, '[Напоминания] проверка');
+  return res;
+}
+const PAGE = 1000;
+
+async function tell(r: any, fresh: Offered[], now: Date, quiet: boolean, told: Set<string>, res: CheckResult): Promise<void> {
     try {
       // Сначала занимаем, потом шлём: две проверки разом не отправят два уведомления.
       const mine: Offered[] = [];
@@ -174,9 +220,9 @@ export async function checkReminders(now = new Date()): Promise<CheckResult> {
       }
       res.found += mine.length;
       const say = mine.filter((o) => !told.has(`${r.phone} ${o.ref}`));
-      if (!say.length) continue;
+      if (!say.length) return;
       const device = await prisma.shopCustomerPushToken.findUnique({ where: { phone: r.phone } });
-      if (!device?.token) continue;
+      if (!device?.token) return;
       const one = say.length === 1 ? say[0] : null;
       const push = reminderPush(r.lang, r.query, say);
       const sent = await sendBroadcast({
@@ -197,9 +243,6 @@ export async function checkReminders(now = new Date()): Promise<CheckResult> {
     } catch (err) {
       logger.error({ err, reminder: r.id }, '[Напоминания] не отправлено');
     }
-  }
-  if (res.found) logger.info(res, '[Напоминания] проверка');
-  return res;
 }
 
 let timer: NodeJS.Timeout | null = null, running = false, again = false;

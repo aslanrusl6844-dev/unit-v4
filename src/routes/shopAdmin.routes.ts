@@ -1,3 +1,6 @@
+import { loadCatalog } from '../services/assistant.service';
+import { setMonthlyCap, usageReport } from '../services/assistantAi.service';
+import { memoryAdd, memoryDelete, memoryEdit, memoryList, readyEdit } from '../services/assistantMemory.service';
 import { CabinetError, decideChanges, pendingList } from '../services/ownCabinet.service';
 import { UNDER_SHOWCASE_SLOT, CAROUSEL_LAST_SLOT, MAX_CAROUSEL_BANNERS, isCarouselSlot, nextCarouselSlot, normalizeTransition, normalizeCaption } from '../config/banners';
 import { financeOverview, funnelOverview, ordersOverview, reviewsOverview, pinReview, replyReview, productsOverview, customersOverview } from '../services/shopOverview.service';
@@ -1807,6 +1810,36 @@ shopAdminRouter.get('/overview/funnel', async (req, res) => {
     res.status(status).json({ error: status >= 500 ? 'Не удалось посчитать воронку' : String(err?.message ?? err) });
   }
 });
+
+/** «Баурсак»: память ответов, расход и потолок. */
+const baursak = (fn: (req: any) => Promise<unknown>) => async (req: any, res: any) => {
+  try { res.setHeader('Cache-Control', 'no-store'); res.json(await fn(req)); } catch (err: any) {
+    const status = Number(err?.status) || 500;
+    if (status >= 500) logger.error({ err }, '[Shop Admin] Баурсак');
+    res.status(status).json({ error: status >= 500 ? 'Не получилось, попробуйте ещё раз' : String(err.message) });
+  }
+};
+const bad = (message: string) => Object.assign(new Error(message), { status: 400 });
+const answerText = (req: any) => { const t = String(req.body?.text ?? '').trim(); if (t.length > 2000) throw bad('Ответ слишком длинный, до 2000 знаков'); return t; };
+shopAdminRouter.get('/baursak', baursak(async (req) => {
+  const [money, memory] = await Promise.all([usageReport(), loadCatalog().then((c) => memoryList({ q: String(req.query.q ?? ''), kind: String(req.query.kind ?? ''), take: Number(req.query.take) || 30 }, c))]);
+  return { money, ...memory };
+}));
+shopAdminRouter.post('/baursak/answers', baursak(async (req) => {
+  const question = String(req.body?.question ?? '').trim();
+  if (question.length < 2 || question.length > 200) throw bad('Напишите вопрос, до 200 знаков');
+  if (await memoryAdd(question, answerText(req)) === 'bad') throw bad('Нужны и вопрос, и ответ. Вопрос из одних общих слов («есть у вас?») не подойдёт.');
+  return { ok: true };
+}));
+shopAdminRouter.patch('/baursak/answers/:id', baursak(async (req) => { const t = answerText(req); if (!t) throw bad('Ответ пустой'); await memoryEdit(String(req.params.id), t); return { ok: true }; }));
+shopAdminRouter.delete('/baursak/answers/:id', baursak(async (req) => { await memoryDelete(String(req.params.id)); return { ok: true }; }));
+shopAdminRouter.patch('/baursak/ready/:id', baursak(async (req) => { if (!(await readyEdit(String(req.params.id), req.body?.lang === 'kk' ? 'kk' : 'ru', answerText(req)))) throw bad('Нет такой темы'); return { ok: true }; }));
+shopAdminRouter.patch('/baursak/cap', baursak(async (req) => {
+  const usd = Number(req.body?.usd);
+  if (!Number.isFinite(usd) || usd < 0 || usd > 2000) throw bad('Потолок — число от 0 до 2000 долларов');
+  await setMonthlyCap(usd);
+  return { ok: true };
+}));
 
 /** «Что хотят покупатели»: поиск, Баурсак и фото вместе, с городами. */
 shopAdminRouter.get('/overview/demand', async (req, res) => {

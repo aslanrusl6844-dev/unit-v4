@@ -27,7 +27,7 @@ const table = (n: string, join?: (r: Row, inc: Row) => Row) => {
   db[n] = [];
   const out = (r: Row, a: Row) => ({ ...r, ...(a.include && join ? join(r, a.include) : {}) });
   return {
-    findMany: async (a: Row = {}) => db[n].filter((r) => hit(r, a.where)).map((r) => out(r, a)),
+    findMany: async (a: Row = {}) => { let l = db[n].filter((r) => hit(r, a.where)); if (a.cursor) l = l.slice(l.findIndex((r) => r.id === a.cursor.id) + 1); return l.slice(0, a.take ?? l.length).map((r) => out(r, a)); },
     findFirst: async (a: Row = {}) => { const r = db[n].find((x) => hit(x, a.where)); return r ? out(r, a) : null; },
     findUnique: async (a: Row) => { const r = db[n].find((x) => hit(x, a.where)); return r ? out(r, a) : null; },
     count: async (a: Row) => db[n].filter((r) => hit(r, a.where)).length,
@@ -58,7 +58,6 @@ const app = require('../src/expressApp').default;
 const R = require('../src/services/productReminder.service');
 const { matches, parseWanted, wantedKey } = require('../src/services/reminderMatch');
 const { remindOffer } = require('../src/services/assistant.service');
-const { offeredBefore } = require('../src/routes/assistant.routes');
 
 let port = 0; const srv = http.createServer(app);
 before(() => new Promise<void>((r) => srv.listen(0, () => { port = (srv.address() as any).port; r(); })));
@@ -100,6 +99,8 @@ test('чехол не телефон, но чайник бывает стекл�
   assert.ok(!fits('платье', 'Туфли на платформе'));
   assert.ok(fits('детских кроссовок', 'Кроссовки детские'));
   assert.ok(fits('қазан', 'Қазан 5 л'));
+  assert.ok(fits('Солнцезащитный лосьон UAZAN SPF 50', 'Лосьон солнцезащитный Uazan SPF50+ 60 мл'));
+  assert.ok(!fits('Солнцезащитный лосьон UAZAN SPF 50', 'Лосьон солнцезащитный Uazan SPF30'));
 });
 test('одна просьба разными словами — один ключ', () => {
   assert.equal(wantedKey('айфон 17 про 256', null), wantedKey('iPhone 17 Pro', '256 ГБ'));
@@ -173,6 +174,13 @@ test('связь пропала — повторим, скрытый товар 
   down = true; await R.checkReminders(noon); assert.equal(pushes.length, 0);
   down = false; await R.checkReminders(new Date(+noon + 11 * 60_000)); assert.equal(pushes.length, 1);
 });
+test('тысячи просьб: доходят до всех, каждому по одному уведомлению', async () => {
+  for (let i = 0; i < 2300; i++) { const phone = `7702${String(i).padStart(7, '0')}`; db.token.push({ phone, token: `ExponentPushToken[${phone}]` }); db.rem.push({ id: `r${String(i).padStart(6, '0')}`, phone, query: i % 2 ? 'айфон 17' : 'чайник', key: 'k', removedAt: null, createdAt: new Date() }); }
+  good('1', 'iPhone 17');
+  const r = await R.checkReminders(noon);
+  assert.deepEqual([r.reminders, r.pushed, pushes.length, new Set(pushes.map((p) => p.to)).size], [2300, 1150, 1150, 1150]);
+  await R.checkReminders(new Date(+noon + 3600_000)); assert.equal(pushes.length, 1150);
+});
 test('«Двор»: только рядом с покупателем', async () => {
   await call('POST', '', { query: 'хлеб', lat: 43.2327, lng: 76.833 }, A);
   await call('POST', '', { query: 'хлеб', lat: 43.3, lng: 76.9 }, B);
@@ -196,9 +204,8 @@ test('Баурсак: кнопка только если товара правд
   assert.ok(remindOffer(catalog, { product: 'самокат детский' })); // закончился
   assert.equal(remindOffer(catalog, { product: 'айфон 17', maxPrice: 300_000 }).maxPrice, 300_000);
   assert.equal(remindOffer(catalog, { product: '' }), null);
-  assert.ok(offeredBefore([{ content: 'Нет {{напомнить:iPhone 17 Pro|256|0}}' }]).has(wantedKey('айфон 17 про 256', null)));
 });
-test('Баурсак: сервер сам ставит кнопку под ответом — только новому приложению, один раз и не на размытый вопрос', async () => {
+test('Баурсак: сервер сам ставит кнопку под ответом — только новому приложению, и при повторе, но не на размытый вопрос', async () => {
   process.env.ANTHROPIC_API_KEY = 'k';
   const was = globalThis.fetch;
   let item: Row = {}; let system = '';
@@ -216,7 +223,7 @@ test('Баурсак: сервер сам ставит кнопку под от�
     assert.match(t, /event: remind\ndata: {"query":"iPhone 17 Pro","memory":"256","maxPrice":600000}/);
     assert.ok(t.indexOf('Сейчас нет') < t.indexOf('event: remind') && t.indexOf('event: remind') < t.indexOf('event: done'));
     assert.match(system, /НАПОМИНАНИЕ/);
-    assert.ok(!(await ask('а сейчас?', true, [{ role: 'user', content: 'есть айфон?' }, { role: 'assistant', content: 'Нет {{напомнить:iPhone 17 Pro|256|0}}' }])).includes('event: remind'));
+    assert.ok((await ask('а сейчас?', true, [{ role: 'user', content: 'есть айфон?' }, { role: 'assistant', content: 'Нет {{напомнить:iPhone 17 Pro|256|0}}' }])).includes('event: remind'));
     assert.ok(!(await ask('есть айфон 17 про?', false)).includes('event: remind'));
     assert.ok(!system.includes('НАПОМИНАНИЕ'));
     item = { product: 'Подарок маме', found: 'similar', exact: false };

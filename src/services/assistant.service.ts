@@ -151,8 +151,15 @@ export function diverseSample(items: CatalogItem[], limit = 12): CatalogItem[] {
 let cache: { at: number; data: Catalog } | null = null;
 const CACHE_MS = 2 * 60_000; // каталог ассистента обновляется не реже, чем раз в 2 минуты
 
+// Каталог собирает один запрос, остальные ждут его: иначе тысяча вопросов разом тысячу раз читает всю базу.
+let reading: Promise<Catalog> | null = null;
 export async function loadCatalog(): Promise<Catalog> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.data;
+  reading ??= readCatalog().finally(() => { reading = null; });
+  // База не ответила, а прежний каталог есть — работаем с ним.
+  return cache ? reading.catch(() => cache!.data) : reading;
+}
+async function readCatalog(): Promise<Catalog> {
   const scs = await prisma.showcase.findMany({ where: { published: true }, orderBy: { sortOrder: 'asc' } });
   const links = scs.length
     ? await prisma.showcaseProduct.findMany({ where: { showcaseId: { in: scs.map((x: any) => x.id) } } })

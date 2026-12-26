@@ -693,7 +693,7 @@
     }
     if (typeof window.loadMyMarketAnalytics === 'function') {
       const orig = window.loadMyMarketAnalytics;
-      window.loadMyMarketAnalytics = async function () { window.loadDemand?.(); loadFunnelOverview().catch((e) => console.warn('Аналитика:', e)); return orig.apply(this, arguments); };
+      window.loadMyMarketAnalytics = async function () { window.loadDemand?.(); window.loadBaursak?.(); loadFunnelOverview().catch((e) => console.warn('Аналитика:', e)); return orig.apply(this, arguments); };
     }
     if (typeof window.loadMyMarketOrders === 'function') {
       const orig = window.loadMyMarketOrders;

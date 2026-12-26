@@ -1737,6 +1737,44 @@ model DemandAsk {
   @@index([client, createdAt])
 }
 
+// Память Баурсака: на повторный вопрос отвечаем отсюда, без ИИ.
+model AssistantAnswer {
+  id         String    @id @default(cuid())
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  key        String    @unique // язык | основы слов вопроса; готовые ответы — ready:<тема>:<язык>
+  lang       String
+  kind       String    // auto — запомнил сам | manual — написан в админке | ready — своя правка готового ответа
+  question   String
+  answer     String
+  print      String?   // отпечаток товаров, цен и наличия: изменились — ответ устарел
+  asks       String?   // JSON: какой товар просили, для аналитики
+  offer      String?   // JSON: кнопка «Напомнить»
+  hits       Int       @default(0)
+  lastUsedAt DateTime?
+
+  @@index([kind, hits])
+}
+
+// Расход Баурсака по дням. what: модель ИИ или вид ответа (answer:ai | answer:memory | answer:ready | answer:search | answer:plain).
+model AssistantUsage {
+  day          String
+  what         String
+  calls        Int    @default(0)
+  inputTokens  BigInt @default(0)
+  outputTokens BigInt @default(0)
+  usd          Float  @default(0)
+
+  @@id([day, what])
+}
+
+model AssistantSettings {
+  id         String   @id @default("main")
+  monthlyUsd Float    @default(50)
+  told       String?  // о чём уже написали владельцу: «2026-12:80»
+  updatedAt  DateTime @updatedAt
+}
+
 // «Напомнить, когда появится»: чего ждёт покупатель. Убранное не стираем (removedAt) — оно нужно аналитике спроса.
 model ProductReminder {
   id         String    @id @default(cuid())
