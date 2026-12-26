@@ -157,7 +157,12 @@ export async function demandReport(from: string, to: string): Promise<{ from: st
   }
   for (const p of said) { const a = map.get(keyOf(p.product)); if (a && a.phrases.size < 5) a.phrases.add(p.phrase!); }
   const stock = stockOf(catalog.items);
-  const rows = [...map.values()].sort((a, b) => b.total - a.total).slice(0, 300).map((a): DemandRow => {
+  // Самые частые во всём списке и в каждом разделе: иначе популярное фото потерялось бы за сотнями запросов из поиска.
+  const inSource = (a: Acc, source: string) => { let n = 0; for (const [k, c] of a.cells) if (k.endsWith(`\n${source}`)) n += c; return n; };
+  const all = [...map.values()].sort((a, b) => b.total - a.total || +b.last - +a.last);
+  const keep = new Set(all.slice(0, 300));
+  for (const source of DEMAND_SOURCES) all.map((a) => ({ a, n: inSource(a, source) })).filter((x) => x.n).sort((x, y) => y.n - x.n).slice(0, 200).forEach((x) => keep.add(x.a));
+  const rows = all.filter((a) => keep.has(a)).map((a): DemandRow => {
     const name = [...a.names.entries()].sort((x, y) => y[1] - x[1])[0][0];
     return {
       name: name.charAt(0) === name.charAt(0).toLowerCase() && !/^i[A-Z]/.test(name) ? name.charAt(0).toUpperCase() + name.slice(1) : name,

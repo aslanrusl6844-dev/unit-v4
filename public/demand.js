@@ -35,7 +35,7 @@
   const grid = () => `<div style="display:grid;gap:${wide() ? 24 : 12}px;grid-template-columns:minmax(0,${wide() ? 1 : 1.25}fr) minmax(0,1fr)">`;
   // Напоминания: кто-то нажал «Напомнить, когда появится» — самый точный спрос.
   function waits() {
-    const rows = (data.reminders || []).map((r) => ({ ...r, here: f.city ? (r.cities.find((c) => c.city === f.city) || {}).count || 0 : r.people })).filter((r) => r.here);
+    const rows = (data.reminders || []).map((r) => ({ ...r, here: f.city ? (r.cities.find((c) => c.city === f.city) || {}).count || 0 : r.people })).filter((r) => r.here).sort((a, b) => b.here - a.here);
     const total = (k) => rows.reduce((n, r) => n + r[k], 0), all = f.city ? ' (все города)' : '';
     const tile = (t, n, c) => `<div class="ozk"><div class="ozk__l">${t}</div><div class="ozk__v"${c ? ` style="color:${c}"` : ''}>${n}</div></div>`;
     const items = rows.map((r) => ({ r, id: r.product + r.memory, name: `${/^[а-яё]/.test(r.product) ? r.product[0].toUpperCase() + r.product.slice(1) : r.product}${r.memory ? `, ${r.memory}` : ''}`,

@@ -97,3 +97,13 @@ test('отчёт: источники и города вместе, статус 
   assert.equal(r.rows.length, 4); // «photo» и телефон в список не попали
   assert.equal(catalogStatus([], 'что угодно'), null);
 });
+
+test('популярное фото не теряется за сотнями запросов из поиска, большие запросы впереди', async () => {
+  const was = events.length;
+  for (let i = 0; i < 400; i++) for (let k = 0; k < 3; k++) events.push({ query: `товар${i} модель${i}`, city: null, resultsCount: 0, createdAt: now });
+  asks = [1, 2].map((n) => ({ source: 'photo', product: 'Лосьон UAZAN', phrase: null, found: 'no', city: null, client: `c${n}`, createdAt: now }));
+  const { rows } = await demandReport('2026-12-20', '2026-12-26');
+  events.length = was;
+  assert.ok(rows.some((r: Row) => r.name === 'Лосьон UAZAN'));
+  assert.ok(rows.every((r: Row, i: number) => !i || rows[i - 1].total >= r.total));
+});
