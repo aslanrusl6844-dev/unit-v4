@@ -118,6 +118,7 @@ const PRODUCT_SELECT = {
   shopStock: true, description: true, images: true, marketImages: true, videos: true, shopActive: true, staffReview: true,
   shopArticle: true, addedByStaffId: true, updatedAt: true,
   composition: true, sizes: true, quantityVariants: true, variantGroup: true, variantLabel: true, shopRemovedAt: true,
+  weightKg: true,
 } as const;
 
 function toStaffProduct(p: any) {
@@ -141,6 +142,9 @@ function toStaffProduct(p: any) {
     addedByStaffId: p.addedByStaffId ?? null,
     updatedAt: p.updatedAt,
     composition: p.composition ?? null,
+    // Вес храним в кг (weightKg), но наружу отдаём в граммах целым числом — так форма
+    // показывает точное значение без ошибок округления (0.8 кг → 800 г).
+    weightGrams: p.weightKg != null ? Math.round(p.weightKg * 1000) : null,
     sizes: Array.isArray(p.sizes) ? p.sizes : [],
     quantityVariants: parseQuantityVariants(p.quantityVariants),
     variantGroup: p.variantGroup ?? null,
@@ -191,6 +195,8 @@ export const staffProductSchema = z.object({
   price: z.number().nonnegative().max(100_000_000).nullable().optional(),
   oldPrice: z.number().nonnegative().max(100_000_000).nullable().optional(),
   stock: z.number().int().nonnegative().max(1_000_000).optional(),
+  // Вес единицы товара в граммах (форма отдаёт граммами; в базе лежит кг — weightKg). До 1000 кг.
+  weightGrams: z.number().int().positive().max(1_000_000).nullable().optional(),
   description: z.string().trim().max(5000).nullable().optional(),
   images: z.array(httpsUrl).max(15).optional(),
   videos: z.array(httpsUrl).max(3).optional(),
@@ -222,6 +228,7 @@ function fieldsFrom(d: StaffProductInput) {
   if (d.price !== undefined) data.shopPrice = d.price;
   if (d.oldPrice !== undefined) data.shopOldPrice = d.oldPrice;
   if (d.stock !== undefined) data.shopStock = d.stock;
+  if (d.weightGrams != null) data.weightKg = d.weightGrams / 1000; // граммы с формы → кг в базе
   if (d.description !== undefined) data.description = d.description || null;
   if (d.images !== undefined) data.images = JSON.stringify(d.images);
   if (d.videos !== undefined) data.videos = d.videos;
