@@ -129,6 +129,11 @@ test('кнопка «Напомнить» из быстрых ответов в�
   f.end();
   assert.equal(out, 'Нет такого  и [скобка\n[[Другой цвет]]');
   out = '';
+  const h = routes.quickFilter((t: string) => { out += t; });
+  for (const t of ['Крем {', '{12', '}} и {{al', 'l:1,2}}', ' {{витрина:abc}}']) h.push(t);
+  h.end();
+  assert.equal(out, 'Крем {{12}} и {{все:1,2}} {{витрина:abc}}');
+  out = '';
   const g = routes.quickFilter((t: string) => { out += t; });
   g.push('Вот [[Напомнить, когда появится]][[Соединить с оператором]] [[Алматы]]'); g.end();
   assert.equal(out, 'Вот  \n[[Соединить с оператором | Алматы]]');

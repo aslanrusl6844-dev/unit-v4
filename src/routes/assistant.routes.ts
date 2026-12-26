@@ -87,8 +87,11 @@ export function quickFilter(out: (t: string) => void): { push: (t: string) => vo
       for (const x of list.split('|').map((v) => v.trim())) if (x && !quick.includes(x) && !/напомн|еске сал|ескерт|remind/i.test(x)) quick.push(x);
       return '';
     });
-    let at = hold.indexOf('[[');
-    if (at < 0 && hold.endsWith('[')) at = hold.length - 1;
+    // «{{all:…}}» приложение показало бы текстом: метка подборки по-русски.
+    hold = hold.replace(/\{\{\s*(?!витрина|все|напомнить)\p{L}+\s*:(?=[\s\d,]+\}\})/giu, '{{все:');
+    const open = [hold.indexOf('[['), hold.indexOf('{{', hold.lastIndexOf('}}') + 1)].filter((i) => i >= 0);
+    let at = open.length ? Math.min(...open) : -1;
+    if (at < 0 && /[[{]$/.test(hold)) at = hold.length - 1;
     const ready = last || at < 0 ? hold : hold.slice(0, at);
     hold = hold.slice(ready.length);
     if (ready) out(ready);
