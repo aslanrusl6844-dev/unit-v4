@@ -65,7 +65,17 @@ const model = z.object({
   photo: media.optional(), // рисунок ковра — фото сверху
   facts: z.array(z.object({ part: z.string().regex(/^[a-z]{1,12}$/), title: z.string().trim().min(1).max(60), text: z.string().trim().max(300).default('') })).max(8).optional(),
 });
-export const liveSchema = z.union([light, screen, model]);
+// 3D из фото (Tripo): пока строится — url пустой, есть taskId и status; когда готово — url на GLB в нашем R2.
+const mesh = z.object({
+  type: z.literal('mesh'),
+  url: media.optional(),
+  poster: media.optional(),
+  status: z.enum(['building', 'ready', 'failed']).default('building'),
+  taskId: z.string().trim().max(100).optional(),
+  error: z.string().trim().max(300).optional(),
+}).refine((v) => v.status !== 'ready' || !!v.url, 'Готовая 3D-модель без файла');
+
+export const liveSchema = z.union([light, screen, model, mesh]);
 export type Live = z.infer<typeof liveSchema>;
 
 /** Понятный текст первой ошибки — его видит владелец в админке. */
@@ -84,6 +94,7 @@ export function liveForApp(raw: unknown): Record<string, unknown> | null {
   const v = r.data;
   if (v.type === 'light') return { ...v, img: via(v.img), ...(v.on ? { on: via(v.on) } : {}) };
   if (v.type === 'screen') return { ...v, ...(v.views ? { views: v.views.map((x) => ({ ...x, img: via(x.img) })) } : {}), ...(v.channels ? { channels: v.channels.map((x) => ({ ...x, url: via(x.url) })) } : {}) };
+  if (v.type === 'mesh') return { ...v, ...(v.url ? { url: via(v.url) } : {}), ...(v.poster ? { poster: via(v.poster) } : {}) };
   return { ...v, ...(v.photo ? { photo: via(v.photo) } : {}) };
 }
 

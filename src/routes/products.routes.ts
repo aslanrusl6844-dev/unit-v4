@@ -8,6 +8,7 @@ import { SHOP_TYPE_REQUIRED_FOR_SALE } from '../config/shopRules';
 import { maybeGenerateShopArticle } from '../services/shopArticle';
 import { isValidShopCategory } from '../config/shopCategories';
 import { liveError, liveSchema } from '../services/liveGoods';
+import { isTripoConfigured, startBuild, pollBuild } from '../services/tripo.service';
 import { quantityVariantsSchema, detailsSchema, videosSchema, serializeJsonArray, hangerSchema, displayModeSchema } from '../services/productExtras';
 
 export const productsRouter = Router();
@@ -440,6 +441,46 @@ productsRouter.put('/:id', async (req, res) => {
     if (err?.code === 'P2025') return res.status(404).json({ error: 'Товар не найден' });
     logger.error({ err }, `[DB] PUT /products/${req.params.id} упал`);
     res.status(500).json({ error: 'Не удалось обновить товар', details: String(err?.message ?? err) });
+  }
+});
+
+// 3D из фото (Tripo): запустить построение. Берём фото товара (images) и отдаём их Tripo.
+productsRouter.post('/:id/model3d/build', async (req, res) => {
+  if (!isTripoConfigured()) return res.status(400).json({ error: 'Не задан ключ Tripo. Админка → «Ключи сервисов» → TRIPO_API_KEY.' });
+  const p = await prisma.product.findUnique({ where: { id: req.params.id }, select: { images: true } });
+  if (!p) return res.status(404).json({ error: 'Товар не найден' });
+  let photos: string[] = [];
+  try { const a = JSON.parse(p.images || '[]'); if (Array.isArray(a)) photos = a.filter((x) => typeof x === 'string'); } catch { /* нет фото */ }
+  if (!photos.length) return res.status(400).json({ error: 'У товара нет фото. Сначала загрузите 4–8 фото со всех сторон.' });
+  try {
+    const taskId = await startBuild(photos);
+    const live = { type: 'mesh' as const, status: 'building' as const, taskId };
+    await prisma.product.update({ where: { id: req.params.id }, data: { live } });
+    res.json(live);
+  } catch (err: any) {
+    logger.error({ err }, `[tripo] build ${req.params.id} упал`);
+    res.status(502).json({ error: 'Tripo не принял задачу', details: String(err?.message ?? err) });
+  }
+});
+
+// 3D из фото: узнать статус; когда готово — сохранить ссылку на модель в live товара.
+productsRouter.get('/:id/model3d/status', async (req, res) => {
+  const p = await prisma.product.findUnique({ where: { id: req.params.id }, select: { live: true } });
+  if (!p) return res.status(404).json({ error: 'Товар не найден' });
+  const live = (p.live || null) as any;
+  if (!live || live.type !== 'mesh') return res.json({ status: 'none' });
+  if (live.status !== 'building' || !live.taskId) return res.json(live);
+  try {
+    const r = await pollBuild(String(live.taskId));
+    if (r.status === 'building') return res.json({ ...live, progress: r.progress });
+    const next = r.status === 'ready'
+      ? { type: 'mesh' as const, status: 'ready' as const, url: r.url, ...(r.poster ? { poster: r.poster } : {}), taskId: live.taskId }
+      : { type: 'mesh' as const, status: 'failed' as const, taskId: live.taskId, error: r.error || 'Не удалось построить 3D' };
+    await prisma.product.update({ where: { id: req.params.id }, data: { live: next } });
+    res.json(next);
+  } catch (err: any) {
+    logger.error({ err }, `[tripo] status ${req.params.id} упал`);
+    res.status(502).json({ error: 'Не удалось проверить задачу Tripo', details: String(err?.message ?? err) });
   }
 });
 

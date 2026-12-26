@@ -28,6 +28,7 @@ export const SERVICE_KEYS = [
   { name: 'OZON_TRANSFER_TARGET_CLIENT_ID', label: 'Ozon — перенос товаров: Client-Id кабинета-получателя', hint: 'Seller ID кабинета, КУДА переносим товары (например AQ JOL). Удобнее вводить в разделе «⇄ Перенос Ozon»' },
   { name: 'OZON_TRANSFER_TARGET_API_KEY', label: 'Ozon — перенос товаров: Api-Key кабинета-получателя', hint: 'кабинет-получатель → Настройки → Seller API → ключ с ролью «Администратор»' },
   { name: 'FRIEND_OZON_KEY', label: 'Ozon друга — Озон-бот (кнопка «🏪 Магазин»)', hint: 'Client-Id:Api-Key из кабинета Ozon Seller друга, через двоеточие', test: true },
+  { name: 'TRIPO_API_KEY', label: 'Tripo — 3D из фото товара (≈0,30–0,40 $ за модель)', hint: 'developers.tripo3d.ai → API Keys, начинается на tsk_. Лимит расходов задаётся в кабинете Tripo. Пусто — «3D из фото» выключено' },
 ] as const;
 export type ServiceKeyName = (typeof SERVICE_KEYS)[number]['name'];
 const NAMES = new Set<string>(SERVICE_KEYS.map((k) => k.name));
