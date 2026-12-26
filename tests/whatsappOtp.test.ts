@@ -6,6 +6,7 @@ import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { clearGuards, codeOps, guardTable } from './loginTables';
 
 const APP_KEY = randomBytes(8).toString('hex');
 process.env.DATABASE_URL = 'postgresql://stub:stub@127.0.0.1:1/none';
@@ -20,6 +21,7 @@ type Row = Record<string, any>;
 let codes: Row[] = [];
 let sends: Row[] = [];
 const stub: Row = {
+  shopLoginGuard: guardTable,
   shopCustomerPushToken: { findUnique: async () => null },
   shopLoginCode: {
     findUnique: async (a: Row) => { const r = codes.find((x) => x.phone === a.where.phone); return r ? { ...r } : null; },
@@ -29,7 +31,7 @@ const stub: Row = {
       codes.push({ phone: a.where.phone, ...a.create }); return { ...a.create };
     },
     update: async (a: Row) => { const r = codes.find((x) => x.phone === a.where.phone)!; Object.assign(r, a.data); return { ...r }; },
-    deleteMany: async (a: Row) => { codes = codes.filter((x) => x.phone !== a.where.phone); return { count: 1 }; },
+    ...codeOps(() => codes, (l) => { codes = l; }),
     delete: async (a: Row) => { codes = codes.filter((x) => x.phone !== a.where.phone); return {}; },
   },
   shopWaOtpSend: {
@@ -114,7 +116,7 @@ before(async () => {
 });
 after(() => new Promise<void>((r) => server.close(() => r())));
 beforeEach(() => {
-  codes = []; sends = []; created = []; messages = []; sendOk = true; templateStatus = 'APPROVED';
+  clearGuards(); codes = []; sends = []; created = []; messages = []; sendOk = true; templateStatus = 'APPROVED';
   delete process.env.WHATSAPP_OTP_DAILY_LIMIT;
   otp.resetWaOtpCache();
 });

@@ -29,6 +29,7 @@ const stub: Row = {
   shopOrder: {
     findUnique: async (a: Row) => (a.where.number === order.number ? { ...order } : null),
     update: async (a: Row) => { Object.assign(order, a.data); return { ...order }; },
+    updateMany: async (a: Row) => { if (order.codeAttempts >= a.where.codeAttempts.lt) return { count: 0 }; order.codeAttempts++; return { count: 1 }; },
   },
   shopCustomerPushToken: {
     findUnique: async (a: Row) => (a.where.phone === BUYER ? { phone: BUYER, token: 'ExponentPushToken[buyer]' } : null),

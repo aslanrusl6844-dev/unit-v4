@@ -5,10 +5,10 @@ import { logger } from '../utils/logger';
 import { sendWaOtp, waOtpLimit } from './whatsappOtp.service';
 
 /**
- * Сотрудники My Market: вход с телефона на /seller/ по номеру и 4-значному коду из WhatsApp.
+ * Сотрудники My Market: вход с телефона на /seller/ по номеру и 6-значному коду из WhatsApp.
  *
  * - Номер должен быть добавлен владельцем (админка → Сотрудники) и включён.
- * - Код живёт 5 минут, 5 попыток; не больше STAFF_CODES_PER_HOUR кодов на номер в час.
+ * - Код живёт 5 минут, 3 попытки; не больше STAFF_CODES_PER_HOUR кодов на номер в час.
  * - Если WhatsApp код не доставил — код виден только владельцу в админке (adminCode),
  *   в ответе он не возвращается никогда.
  * - Сессия — случайный токен (в БД только его SHA-256), 30 дней; выключили сотрудника — токен
@@ -16,7 +16,7 @@ import { sendWaOtp, waOtpLimit } from './whatsappOtp.service';
  */
 
 export const STAFF_CODE_TTL_MS = 5 * 60_000;
-export const STAFF_CODE_MAX_ATTEMPTS = 5;
+export const STAFF_CODE_MAX_ATTEMPTS = 3;
 export const STAFF_CODES_PER_HOUR = 5;
 export const STAFF_SESSION_TTL_MS = 30 * 24 * 3600_000;
 export const STAFF_ROLES = ['products'] as const;
@@ -74,7 +74,7 @@ export async function requestStaffCode(rawPhone: unknown, send = sendWaOtp): Pro
     return { ok: true, via: 'whatsapp' };
   }
 
-  const code = String(randomInt(0, 10_000)).padStart(4, '0');
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
   let sent = false;
   try {
     const limited = await waOtpLimit(phone);
@@ -100,16 +100,17 @@ export type VerifyResult =
 export async function verifyStaffCode(rawPhone: unknown, rawCode: unknown): Promise<VerifyResult> {
   const phone = normalizeStaffPhone(rawPhone);
   const code = String(rawCode ?? '').replace(/\D/g, '');
-  if (!phone || code.length !== 4) return { ok: false, status: 400, error: 'Введите номер и 4 цифры кода' };
+  if (!phone || code.length !== 6) return { ok: false, status: 400, error: 'Введите номер и 6 цифр кода' };
 
   const row = await prisma.staffLoginCode.findFirst({
     where: { phone, expiresAt: { gt: new Date() } },
     orderBy: { createdAt: 'desc' },
   });
   if (!row) return { ok: false, status: 401, error: 'Код устарел. Запросите новый' };
-  if (row.attempts >= STAFF_CODE_MAX_ATTEMPTS) return { ok: false, status: 429, error: 'Слишком много попыток. Запросите новый код' };
+  // Попытку занимаем до сравнения: одновременные запросы не дают лишних попыток.
+  const took = await prisma.staffLoginCode.updateMany({ where: { id: row.id, attempts: { lt: STAFF_CODE_MAX_ATTEMPTS } }, data: { attempts: { increment: 1 } } });
+  if (!took.count) return { ok: false, status: 429, error: 'Слишком много попыток. Запросите новый код' };
   if (!sameHash(row.codeHash, sha256(`${phone}:${code}`))) {
-    await prisma.staffLoginCode.update({ where: { id: row.id }, data: { attempts: { increment: 1 } } });
     return { ok: false, status: 401, error: 'Неверный код' };
   }
 

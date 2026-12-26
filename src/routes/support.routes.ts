@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import { logger } from '../utils/logger';
+import { customerFromToken } from '../services/customerProfile.service';
+import { tooMany } from '../services/loginGuard.service';
 import { chatState, closeByCustomer, customerMessage, startChat } from '../services/support.service';
 
 /**
@@ -9,23 +11,15 @@ import { chatState, closeByCustomer, customerMessage, startChat } from '../servi
  */
 export const supportRouter = Router();
 
-// Лимит на IP: 30 запросов в минуту на отправку (опрос новых сообщений не ограничиваем).
-const hits = new Map<string, number[]>();
-function limited(ip: string, max = 30): boolean {
-  const now = Date.now();
-  const arr = (hits.get(ip) ?? []).filter((t) => now - t < 60_000);
-  arr.push(now);
-  hits.set(ip, arr);
-  return arr.length > max;
-}
-
 const tokenOf = (req: any) => String(req.header('x-support-token') ?? '');
 
 supportRouter.post('/start', async (req, res) => {
-  if (limited(`start:${req.ip}`, 20)) return res.status(429).json({ error: 'Слишком часто, подождите минуту' });
+  if (tooMany(req, 'support-start', 20, 3600_000)) return res.status(429).json({ error: 'Слишком часто, подождите минуту' });
   try {
     const b = req.body ?? {};
-    const chat = await startChat({ phone: b.phone, customerName: b.customerName, pushToken: b.pushToken, question: b.question, history: b.history });
+    // Номер из запроса может вписать кто угодно: оператору показываем, подтверждён ли он входом.
+    const own = await customerFromToken(req.header('authorization')).catch(() => null);
+    const chat = await startChat({ verified: !!own, phone: own ?? b.phone, customerName: b.customerName, pushToken: b.pushToken, question: b.question, history: b.history });
     const state = await chatState(chat.id, chat.token, 0);
     res.json({ ...state, token: chat.token });
   } catch (err) {
@@ -46,7 +40,7 @@ supportRouter.get('/:id', async (req, res) => {
 });
 
 supportRouter.post('/:id/messages', async (req, res) => {
-  if (limited(`msg:${req.ip}`)) return res.status(429).json({ error: 'Слишком часто, подождите минуту' });
+  if (tooMany(req, 'support-msg', 60, 60_000)) return res.status(429).json({ error: 'Слишком часто, подождите минуту' });
   try {
     const r = await customerMessage(req.params.id, tokenOf(req), req.body?.text);
     if (!r.ok) return res.status(r.code).json({ error: r.error });

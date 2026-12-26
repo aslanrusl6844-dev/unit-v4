@@ -30,6 +30,7 @@ function match(row: Row, where: Row | undefined): boolean {
     const cur = row[k];
     if (v && typeof v === 'object' && !(v instanceof Date) && !Array.isArray(v)) {
       if ('gt' in v && !(cur > v.gt)) return false;
+      if ('lt' in v && !((cur ?? 0) < v.lt)) return false;
       if ('gte' in v && !(cur >= v.gte)) return false;
       if ('not' in v && (v.not === null ? cur == null : cur === v.not)) return false;
       if ('contains' in v && !String(cur ?? '').toLowerCase().includes(String(v.contains).toLowerCase())) return false;
@@ -59,6 +60,7 @@ function table(rows: () => Row[], set: (r: Row[]) => void, defaults: () => Row) 
       r.updatedAt = new Date();
       return { ...r };
     },
+    updateMany: async (a: Row) => { const l = rows().filter((x) => match(x, a.where)); for (const r of l) for (const [k, v] of Object.entries(a.data)) r[k] = v && typeof v === 'object' && 'increment' in (v as Row) ? (r[k] ?? 0) + (v as Row).increment : v; return { count: l.length }; },
     delete: async (a: Row) => { const r = rows().find((x) => match(x, a.where)); if (!r) throw Object.assign(new Error('nf'), { code: 'P2025' }); set(rows().filter((x) => x !== r)); return r; },
     deleteMany: async (a: Row) => { const before = rows().length; set(rows().filter((x) => !match(x, a.where))); return { count: before - rows().length }; },
   };
@@ -159,7 +161,7 @@ describe('Сотрудники: вход', () => {
     assert.equal(messages.length, 1);
     assert.equal(messages[0].to, '77771234567');
     const code = lastCode();
-    assert.match(code, /^\d{4}$/);
+    assert.match(code, /^\d{6}$/);
     assert.ok(!JSON.stringify(r.json).includes(code));
     assert.equal(codes[0].adminCode, null, 'доставленный код открытым текстом не хранится');
     const v = await call('POST', '/api/staff/auth/verify', { phone: '77771234567', code });
@@ -187,16 +189,16 @@ describe('Сотрудники: вход', () => {
     assert.ok(!JSON.stringify(r.json).match(/\d{4}/));
     const adm = await call('GET', '/api/staff-admin', undefined, { authorization: BASIC });
     assert.equal(adm.status, 200);
-    assert.match(adm.json.codes[0].code, /^\d{4}$/);
+    assert.match(adm.json.codes[0].code, /^\d{6}$/);
     const v = await call('POST', '/api/staff/auth/verify', { phone: '77771234567', code: adm.json.codes[0].code });
     assert.equal(v.status, 200);
   });
 
-  test('неверный код считается попыткой; после 5 — блок', async () => {
+  test('неверный код считается попыткой; после 3 — блок', async () => {
     await call('POST', '/api/staff/auth/request-code', { phone: '77771234567' });
     const good = lastCode();
-    const bad = good === '0000' ? '1111' : '0000';
-    for (let i = 0; i < 5; i++) assert.equal((await call('POST', '/api/staff/auth/verify', { phone: '77771234567', code: bad })).status, 401);
+    const bad = good === '000000' ? '111111' : '000000';
+    for (let i = 0; i < 3; i++) assert.equal((await call('POST', '/api/staff/auth/verify', { phone: '77771234567', code: bad })).status, 401);
     assert.equal((await call('POST', '/api/staff/auth/verify', { phone: '77771234567', code: good })).status, 429);
   });
 

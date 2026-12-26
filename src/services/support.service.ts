@@ -7,7 +7,7 @@
  * ответ попадает в приложение покупателю, приходит пуш «Оператор ответил».
  * «Завершить» — чат закрывается, дальше снова отвечает Баурсак.
  */
-import { randomBytes } from 'crypto';
+import { randomBytes, timingSafeEqual } from 'crypto';
 import { waitUntil } from '@vercel/functions';
 import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
@@ -64,7 +64,8 @@ async function notifyOperators(chatId: string, text: string, targets: string[], 
 async function pushCustomer(chat: { id: string; phone?: string | null; pushToken?: string | null }, title: string, body: string): Promise<void> {
   try {
     let token = chat.pushToken?.trim() || '';
-    if (!token && chat.phone) {
+    // Пуш по номеру — только если номер подтверждён, иначе чужому человеку пришёл бы чужой разговор.
+    if (!token && chat.phone && (chat as any).verified) {
       const device = await prisma.shopCustomerPushToken.findUnique({ where: { phone: chat.phone } });
       token = device?.token ?? '';
     }
@@ -139,6 +140,8 @@ export async function runIdleCheck(chatId: string): Promise<void> {
 }
 
 export interface StartInput {
+  /** Номер взят из токена входа, а не со слов клиента. */
+  verified?: boolean;
   phone?: string | null;
   customerName?: string | null;
   pushToken?: string | null;
@@ -152,6 +155,7 @@ export async function startChat(input: StartInput) {
     data: {
       token: randomBytes(24).toString('hex'),
       phone,
+      verified: !!input.verified,
       customerName: cleanText(input.customerName).slice(0, 80) || null,
       pushToken: cleanText(input.pushToken).slice(0, 400) || null,
       status: 'waiting',
@@ -170,6 +174,7 @@ export async function startChat(input: StartInput) {
       .slice(-8)
     : [];
   const parts = [`🟢 <b>Новый чат #${chat.number}</b> · ${escapeHtml(who(chat))}`];
+  if (phone) parts.push(input.verified ? '✅ Номер подтверждён входом' : '⚠️ Номер НЕ подтверждён: его мог вписать кто угодно. Не меняйте заказ и не сообщайте адрес и коды.');
   if (question) parts.push(`Вопрос: ${escapeHtml(question)}`);
   if (history.length) parts.push('', '<b>Разговор с Баурсаком:</b>', ...history.map((m) => `${m.fromUser ? '👤' : '🥯'} ${escapeHtml(m.text)}`));
   parts.push('', `Нажмите «Взять» и отвечайте реплаем на это сообщение (или пишите «#${chat.number} текст»).`);
@@ -178,10 +183,11 @@ export async function startChat(input: StartInput) {
   return chat;
 }
 
+const sameToken = (a: string, b: string) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && timingSafeEqual(x, y); };
 async function chatByToken(id: string, token: string) {
   if (!id || !token) return null;
   const chat = await prisma.supportChat.findUnique({ where: { id } });
-  if (!chat || chat.token !== token) return null;
+  if (!chat || !sameToken(chat.token, token)) return null;
   return chat;
 }
 
