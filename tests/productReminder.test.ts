@@ -58,7 +58,6 @@ const app = require('../src/expressApp').default;
 const R = require('../src/services/productReminder.service');
 const { matches, parseWanted, wantedKey } = require('../src/services/reminderMatch');
 const { remindOffer } = require('../src/services/assistant.service');
-const { offeredBefore } = require('../src/routes/assistant.routes');
 
 let port = 0; const srv = http.createServer(app);
 before(() => new Promise<void>((r) => srv.listen(0, () => { port = (srv.address() as any).port; r(); })));
@@ -205,9 +204,8 @@ test('Баурсак: кнопка только если товара правд
   assert.ok(remindOffer(catalog, { product: 'самокат детский' })); // закончился
   assert.equal(remindOffer(catalog, { product: 'айфон 17', maxPrice: 300_000 }).maxPrice, 300_000);
   assert.equal(remindOffer(catalog, { product: '' }), null);
-  assert.ok(offeredBefore([{ content: 'Нет {{напомнить:iPhone 17 Pro|256|0}}' }]).has(wantedKey('айфон 17 про 256', null)));
 });
-test('Баурсак: сервер сам ставит кнопку под ответом — только новому приложению, один раз и не на размытый вопрос', async () => {
+test('Баурсак: сервер сам ставит кнопку под ответом — только новому приложению, и при повторе, но не на размытый вопрос', async () => {
   process.env.ANTHROPIC_API_KEY = 'k';
   const was = globalThis.fetch;
   let item: Row = {}; let system = '';
@@ -225,7 +223,7 @@ test('Баурсак: сервер сам ставит кнопку под от�
     assert.match(t, /event: remind\ndata: {"query":"iPhone 17 Pro","memory":"256","maxPrice":600000}/);
     assert.ok(t.indexOf('Сейчас нет') < t.indexOf('event: remind') && t.indexOf('event: remind') < t.indexOf('event: done'));
     assert.match(system, /НАПОМИНАНИЕ/);
-    assert.ok(!(await ask('а сейчас?', true, [{ role: 'user', content: 'есть айфон?' }, { role: 'assistant', content: 'Нет {{напомнить:iPhone 17 Pro|256|0}}' }])).includes('event: remind'));
+    assert.ok((await ask('а сейчас?', true, [{ role: 'user', content: 'есть айфон?' }, { role: 'assistant', content: 'Нет {{напомнить:iPhone 17 Pro|256|0}}' }])).includes('event: remind'));
     assert.ok(!(await ask('есть айфон 17 про?', false)).includes('event: remind'));
     assert.ok(!system.includes('НАПОМИНАНИЕ'));
     item = { product: 'Подарок маме', found: 'similar', exact: false };

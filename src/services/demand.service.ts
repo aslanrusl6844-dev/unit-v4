@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
-import { CatalogItem, DEFAULT_MODEL, loadCatalog, looseKey, tokens } from './assistant.service';
+import { aiFetch, chatModel } from './assistantAi.service';
+import { CatalogItem, loadCatalog, looseKey, tokens } from './assistant.service';
 import { callJson } from './assistantPhoto.service';
 import { normalizeKzCity } from './shopAnalytics.service';
 import type { ReminderRow } from './productReminder.service';
@@ -81,7 +82,7 @@ export type ChatAsk = z.infer<typeof askSchema>['items'][number];
 /** Какой товар просили и нашёлся ли он. Ошибка здесь покупателю не видна. */
 export async function readChatAsk(o: { apiKey: string; questions: string[]; reply: string; shown: string[]; fetchImpl?: typeof fetch }): Promise<ChatAsk[]> {
   try {
-    const r = await callJson({ apiKey: o.apiKey, models: [DEFAULT_MODEL], fetchImpl: o.fetchImpl }, ASK_PROMPT, [{
+    const r = await callJson({ apiKey: o.apiKey, models: [chatModel()], fetchImpl: aiFetch(o.fetchImpl) }, ASK_PROMPT, [{
       type: 'text',
       text: JSON.stringify({ 'сообщения покупателя': o.questions.slice(-3).map((q) => maskPersonal(q).slice(0, 400)), 'ответ помощника': o.reply.slice(0, 600), 'показанные товары': o.shown.slice(0, 6) }),
     }], askSchema, 400);

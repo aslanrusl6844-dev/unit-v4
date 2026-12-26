@@ -10,6 +10,7 @@
 import sharp from 'sharp';
 import { z } from 'zod';
 import { DEFAULT_AGENT_MODEL } from './productAgent.service';
+import { aiFetch, chatModel } from './assistantAi.service';
 import { Catalog, CatalogItem, DEFAULT_MODEL, looseKey, productLine, rankProducts } from './assistant.service';
 
 export type Verdict = 'product' | 'no_product' | 'unclear' | 'explicit';
@@ -143,7 +144,7 @@ export async function callJson<T>(o: CallOpts, system: string, content: any[], s
   const models = [...o.models];
   let last = '';
   for (let tries = 0; tries < 2;) {
-    const signals = [AbortSignal.timeout(30_000), ...(o.signal ? [o.signal] : [])];
+    const signals = [AbortSignal.timeout(45_000), ...(o.signal ? [o.signal] : [])];
     const res = await f('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': o.apiKey, 'anthropic-version': '2023-06-01' },
@@ -216,9 +217,11 @@ export async function answerPhoto(opts: {
   onStage?: (s: 'look' | 'search') => void; fetchImpl?: typeof fetch; signal?: AbortSignal;
 }): Promise<PhotoAnswer> {
   const call: CallOpts = {
-    apiKey: opts.apiKey, fetchImpl: opts.fetchImpl, signal: opts.signal,
+    apiKey: opts.apiKey, fetchImpl: aiFetch(opts.fetchImpl), signal: opts.signal,
     models: [...new Set([process.env.ASSISTANT_PHOTO_MODEL, DEFAULT_AGENT_MODEL, DEFAULT_MODEL].filter(Boolean) as string[])],
   };
+  // Надписи читает модель посильнее (один снимок, доли цента), а сверку с каталогом, где снимков много, делает дешёвая.
+  const compare: CallOpts = { ...call, models: [chatModel(), DEFAULT_MODEL] };
   opts.onStage?.('look');
   const seen = await inspectPhoto(call, opts.photo);
   if (seen.verdict !== 'product') return { verdict: seen.verdict, text: phrase(seen.verdict, opts.lang), matches: [], note: '' };
@@ -239,12 +242,12 @@ export async function answerPhoto(opts: {
   const withPics = [photoBlock(opts.photo), ...pics.flatMap((p) => [{ type: 'text', text: `Наш товар, артикул ${p.sku}:` }, { type: 'image', source: { type: 'url', url: p.image } }]), ask];
   let r: z.infer<typeof matchSchema>;
   try {
-    r = await callJson(call, MATCH_PROMPT, withPics, matchSchema, 1500);
+    r = await callJson(compare, MATCH_PROMPT, withPics, matchSchema, 1500);
   } catch (e) {
     if (e instanceof ModelRefused) return { verdict: 'explicit', text: phrase('explicit', opts.lang), matches: [], note: '' };
     // Фото каталога могло не открыться у Anthropic — сверяем по описаниям.
     if (!pics.length || opts.signal?.aborted) throw e;
-    r = await callJson(call, MATCH_PROMPT, [photoBlock(opts.photo), ask], matchSchema, 1500);
+    r = await callJson(compare, MATCH_PROMPT, [photoBlock(opts.photo), ask], matchSchema, 1500);
   }
   // Показываем только настоящие товары из переданного списка; метку «тот же бренд» ставим сами, а не со слов модели.
   const bySku = new Map(found.map((p) => [p.sku, p]));

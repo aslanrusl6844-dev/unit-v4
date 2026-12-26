@@ -15,7 +15,7 @@ const ENDINGS = ['ами', 'ями', 'ого', 'его', 'ому', 'ему', 'ы
 
 const plain = (s: string) => latinBrands(s).replace(/ё/g, 'е').replace(/spf[\s-]*(\d+)\s*\+*/g, 'spf $1 ').replace(/(\d)\s*\+/g, '$1 plus ').replace(/promax/g, 'pro max').replace(/(\d)(pro|max|plus|ultra|mini|air|lite|fe)(?!\p{L})/gu, '$1 $2');
 /** Основа слова: «детские кроссовки», «детских кроссовок», «детская» сходятся. Числа не трогаем: 11 ≠ 1. */
-function root(w: string): string {
+export function root(w: string): string {
   if (/\d/.test(w)) return w;
   const same = SAME[w];
   if (same) return looseKey(same);
@@ -27,7 +27,7 @@ function root(w: string): string {
   }
   return looseKey(SAME[t] ?? t) || t;
 }
-const words = (s: string) => plain(s).split(/[^\p{L}\d]+/u).filter(Boolean);
+export const words = (s: string) => plain(s).split(/[^\p{L}\d]+/u).filter(Boolean);
 const MEMORY = /(?<![\p{L}\d])(\d+)\s?(гб|gb|тб|tb)(?![\p{L}\d])/giu;
 const SIZES = new Set(['32', '64', '128', '256', '512', '1024']);
 const mem = (n: string, unit: string) => (/т|t/i.test(unit) ? String(Number(n) * 1024) : n);
