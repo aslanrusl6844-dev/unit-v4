@@ -4,9 +4,10 @@ import { z } from 'zod';
 import { prisma } from '../db/prisma';
 import { logger } from '../utils/logger';
 import { aiFetch, chatModel } from './assistantAi.service';
-import { CatalogItem, loadCatalog, looseKey, tokens } from './assistant.service';
+import { CatalogItem, loadCatalog } from './assistant.service';
 import { callJson } from './assistantPhoto.service';
 import { normalizeKzCity } from './shopAnalytics.service';
+import { root, words } from './reminderMatch';
 import type { ReminderRow } from './productReminder.service';
 import { rangeOf } from './shopOverview.service';
 
@@ -33,17 +34,26 @@ const ALIAS: Array<[RegExp, string]> = [
   [/айфон\p{L}*/gu, 'iphone'], [/самсунг\p{L}*/gu, 'samsung'], [/(?:сяоми|ксиоми|ксяоми|шаоми)/gu, 'xiaomi'], [/найк\p{L}*/gu, 'nike'],
   [/(?<!\p{L})про(?!\p{L})/gu, 'pro'], [/(?<!\p{L})макс(?!\p{L})/gu, 'max'],
 ];
+/** Разговорное слово и обычное — один товар: «велик» = «велосипед». Только полные синонимы: кеды ≠ кроссовки, планшет ≠ телефон. */
+const SLANG: Array<[RegExp, string]> = ([
+  ['велик(?:и|а|у|ом|ов|е)?|велосипедик\\p{L}*|велосипед(?:ы|и|а|у|ов|ом|е)?', 'велосипед'], ['телик(?:и|а|ов)?|телек(?:и|а|ов)?|тв|телевизор(?:ы|и|а|у|ов|ом|е)?', 'телевизор'], ['ноут(?:ы|а|ов)?|ноутбук(?:ы|и|а|у|ов|ом|е)?', 'ноутбук'],
+  ['мобильник(?:и|а|ов)?|мобил(?:а|ы|у)|телефон(?:ы|а|ов|у|ом|чик)?|смартфон(?:ы|и|а|у|ов|ом|е)?', 'смартфон'], ['комп(?:ы|а|ов)?|компьютер(?:ы|и|а|у|ов|ом|е)?', 'компьютер'], ['стиралк(?:а|и|у)|стиральн\\p{L}+ машин\\p{L}*', 'стиральная машина'],
+  ['микроволновк\\p{L}*|микроволнов\\p{L}+ печ\\p{L}+|свч', 'микроволновка'], ['холодос(?:ы|а)?|холодильник(?:ы|и|а|у|ов|ом|е)?', 'холодильник'], ['кондер(?:ы|а)?|кондиционер(?:ы|и|а|у|ов|ом|е)?', 'кондиционер'], ['кросс?ы', 'кроссовки'],
+  ['пов[еэ]р\\s?банк\\p{L}*|пау[еэ]р\\s?банк\\p{L}*|power\\s?bank', 'powerbank'],
+] as Array<[string, string]>).map(([re, to]) => [new RegExp(`(?<![\\p{L}\\d])(?:${re})(?![\\p{L}\\d])`, 'gu'), to]);
+const plainWords = (s: string) => SLANG.reduce((t, [re, to]) => t.replace(re, to), s);
 /** Одинаковые просьбы с разным порядком слов и на «русском английском» складываем в одну строку. */
 export function latinBrands(s: string): string {
   let t = s.toLowerCase();
   for (const [re, to] of ALIAS) t = t.replace(re, to);
-  return t;
+  return plainWords(t);
 }
 export function demandKey(s: string): string {
   let t = latinBrands(s);
   // Объём памяти — та же просьба: «iPhone 17 Pro» и «iPhone 17 Pro 256GB» одной строкой.
   t = t.replace(/(?<![\p{L}\d])\d+\s?(?:гб|gb|тб|tb)(?![\p{L}\d])/gu, ' ').trim() || t;
-  const parts = tokens(t).map(looseKey).filter(Boolean).sort();
+  // Основа слова: «рюкзак» и «рюкзаки», «детский» и «детские» — одна строка.
+  const parts = words(t).filter((w) => w.length >= 2 || /\d/.test(w)).map(root).filter(Boolean).sort();
   return parts.join(' ') || t.replace(/\s+/g, ' ').trim();
 }
 
@@ -141,7 +151,9 @@ export async function demandReport(from: string, to: string): Promise<{ from: st
     const a = map.get(key) ?? { names: new Map(), cells: new Map(), phrases: new Set(), total: 0, last: new Date(0), found: null };
     map.set(key, a);
     a.total += n;
-    a.names.set(name, (a.names.get(name) ?? 0) + n * weight);
+    // В заголовке строки обычное слово: «Велосипед», а не «Велик».
+    const low = name.toLowerCase();
+    a.names.set(name, (a.names.get(name) ?? 0) + n * weight * (plainWords(low) === low ? 1 : 0.001));
     const c = `${cityFrom(city ?? '') ?? NO_CITY}\n${source}`;
     a.cells.set(c, (a.cells.get(c) ?? 0) + n);
     if (when > a.last && found) { a.last = when; a.found = found; }

@@ -107,3 +107,13 @@ test('популярное фото не теряется за сотнями з
   assert.ok(rows.some((r: Row) => r.name === 'Лосьон UAZAN'));
   assert.ok(rows.every((r: Row, i: number) => !i || rows[i - 1].total >= r.total));
 });
+
+test('велик и велосипед — одна строка с общим числом, обычное слово в заголовке; разные товары не склеены', async () => {
+  for (const [a, b] of [['велик', 'Велосипед'], ['велики детские', 'детский велосипед'], ['телик', 'телевизоры'], ['телефон', 'смартфон'], ['стиралка', 'Стиральная машина'], ['СВЧ', 'микроволновая печь'], ['рюкзак', 'рюкзаки'], ['Велосипед', 'велосипеды'], ['крем для лица', 'кремы для лица']]) assert.equal(demandKey(a), demandKey(b), a);
+  for (const [a, b] of [['самокат', 'велосипед'], ['планшет', 'телефон'], ['великий пост', 'велосипед'], ['компот', 'компьютер'], ['тверь', 'телевизор'], ['чехол для телефона', 'телефон']]) assert.notEqual(demandKey(a), demandKey(b), a);
+  const was = events.length; asks = [];
+  for (const q of ['велик', 'велик', 'Велик', 'велосипед', 'мист', 'мист', 'мист']) events.push({ query: q, city: 'Алматы', resultsCount: 0, createdAt: now });
+  const { rows } = await demandReport('2026-12-20', '2026-12-26');
+  events.length = was;
+  assert.deepEqual([rows[0].name, rows[0].total, rows[1].name, rows[1].total], ['Велосипед', 4, 'Мист', 3]);
+});
