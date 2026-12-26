@@ -75,23 +75,25 @@ async function takeLane(): Promise<(() => void) | null> {
   return () => { if (!done) { done = true; free(); } };
 }
 
-/** Кнопки [[…]] придерживаем до закрывающей скобки: «Напомнить» в них лишнее, настоящую кнопку ставит сервер. */
+/**
+ * Кнопки [[…]] собираем в один набор и отдаём в конце: приложение рисует только последний, и «Соединить с оператором» терялась.
+ * «Напомнить» среди них лишнее, настоящую кнопку ставит сервер.
+ */
 export function quickFilter(out: (t: string) => void): { push: (t: string) => void; end: () => void } {
   let hold = '';
-  const tidy = (m: string) => {
-    const keep = m.slice(2, -2).split('|').map((x) => x.trim()).filter((x) => x && !/напомн|еске сал|ескерт|remind/i.test(x));
-    return keep.length ? `[[${keep.join(' | ')}]]` : '';
-  };
+  const quick: string[] = [];
   const run = (last: boolean) => {
-    hold = hold.replace(/\[\[[^\]]*\]\]/g, tidy);
-    let from = 0, at = -1;
-    while ((at = hold.indexOf('[[', from)) >= 0 && hold.indexOf(']]', at) >= 0) from = at + 2;
+    hold = hold.replace(/\[\[([^\]]*)\]\]/g, (_m, list: string) => {
+      for (const x of list.split('|').map((v) => v.trim())) if (x && !quick.includes(x) && !/напомн|еске сал|ескерт|remind/i.test(x)) quick.push(x);
+      return '';
+    });
+    let at = hold.indexOf('[[');
     if (at < 0 && hold.endsWith('[')) at = hold.length - 1;
     const ready = last || at < 0 ? hold : hold.slice(0, at);
     hold = hold.slice(ready.length);
     if (ready) out(ready);
   };
-  return { push: (t) => { hold += t; run(false); }, end: () => run(true) };
+  return { push: (t) => { hold += t; run(false); }, end: () => { run(true); if (quick.length) out(`\n[[${quick.slice(0, 6).join(' | ')}]]`); } };
 }
 
 export function stripUiMarkers(text: string): string {

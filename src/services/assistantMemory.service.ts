@@ -95,7 +95,8 @@ export function pricesHold(answer: string, question: string, catalog: Catalog): 
   const skus = skusOf(answer);
   const ok = new Set(catalog.items.filter((p) => skus.has(p.sku)).map((p) => String(Math.round(p.price ?? 0))));
   for (const m of question.replace(/(\d)\s+(?=\d{3}(?!\d))/g, '$1').matchAll(/\d+/g)) { ok.add(m[0]); ok.add(`${m[0]}000`); }
-  return [...answer.matchAll(/(\d[\d\s\u00a0\u202f.,]*)\s*(₸|тг|тенге|теңге|kzt)/giu)].every((m) => ok.has(m[1].replace(/\D/g, '')));
+  // Кнопки «До 15 000 ₸» — это выбор бюджета, а не цена товара.
+  return [...answer.replace(/\[\[[^\]]*\]\]/g, '').matchAll(/(\d[\d\s\u00a0\u202f.,]*)\s*(₸|тг|тенге|теңге|kzt)/giu)].every((m) => ok.has(m[1].replace(/\D/g, '')));
 }
 
 // ------------------------------------------------------------------ чтение и запись

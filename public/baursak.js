@@ -4,7 +4,7 @@
   const f = { open: false, tab: 'mem', q: '', take: 30, edit: '', add: false, cap: false };
   let data = null, err = '', note = '', seq = 0, timer = null;
   const FIELD = 'width:100%;box-sizing:border-box;border:1px solid #C9D0D8;border-radius:10px;padding:10px 12px;font:inherit;font-size:16px;background:#fff;color:inherit';
-  const usd = (n) => `${(n || 0).toFixed(n && n < 1 ? 2 : n < 100 ? 1 : 0).replace('.', ',')} $`;
+  const usd = (n) => `${(n || 0).toFixed(n && n < 1 ? 2 : n < 100 ? 1 : 0).replace(/\.0+$/, '').replace('.', ',')} $`;
   const count = (n, a, b, c) => { const x = n % 100, y = n % 10; return `${n.toLocaleString('ru-RU')} ${x > 10 && x < 20 ? c : y === 1 ? a : y > 1 && y < 5 ? b : c}`; };
   const btn = (k, v, t, main) => `<button class="btn ${main ? '' : 'btn--ghost'}" data-bk="${k}" data-v="${esc(v)}" style="min-height:44px">${t}</button>`;
   function box() {

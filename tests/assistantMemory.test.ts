@@ -70,7 +70,7 @@ test('готовый ответ только на вопрос целиком и
 
 test('ответ живёт до изменения цены, наличия или нового похожего товара', async () => {
   const q = mem.readQuestion(['крем для лица']), c = cat(item('1', 'Крем для лица Cell', 15900), item('2', 'Чайник', 7000));
-  assert.equal(await mem.remember(q, { text: 'Есть хороший крем за 15 900 ₸ {{1}}', offer: null, asks: [] }, c), true);
+  assert.equal(await mem.remember(q, { text: 'Есть хороший крем за 15 900 ₸ {{1}} [[До 10 000 ₸ | Дороже]]', offer: null, asks: [] }, c), true);
   const get = (x: any) => mem.recall(q, x, { remind: true });
   assert.equal((await get(c)).kind, 'memory');
   assert.equal(await get(cat(item('1', 'Крем для лица Cell', 14900), item('2', 'Чайник', 7000))), null);
@@ -127,8 +127,11 @@ test('кнопка «Напомнить» из быстрых ответов в�
   const f = routes.quickFilter((t: string) => { out += t; });
   for (const t of ['Нет такого [', '[Напом', 'нить | Другой цвет]', '] и [скобка']) f.push(t);
   f.end();
-  assert.equal(out, 'Нет такого [[Другой цвет]] и [скобка');
-  out = ''; f.push('Вот [[Напомнить, когда появится]]'); f.end(); assert.equal(out, 'Вот ');
+  assert.equal(out, 'Нет такого  и [скобка\n[[Другой цвет]]');
+  out = '';
+  const g = routes.quickFilter((t: string) => { out += t; });
+  g.push('Вот [[Напомнить, когда появится]][[Соединить с оператором]] [[Алматы]]'); g.end();
+  assert.equal(out, 'Вот  \n[[Соединить с оператором | Алматы]]');
 });
 
 test('лимит по телефону, а не по адресу оператора', () => {
