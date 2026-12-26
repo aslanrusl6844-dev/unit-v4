@@ -54,35 +54,41 @@ export function parseWanted(query: string, memory?: string | null): { query: str
   return { query: q, memory: m, tokens };
 }
 
-export function matches(w: Wanted, o: Offer): boolean {
-  const { tokens, memory } = parseWanted(w.query, w.memory);
-  if (!tokens.length || !(o.price > 0)) return false;
-  if (w.maxPrice && o.price > w.maxPrice) return false;
-  const list = words(o.name);
-  const name = list.map(root);
-  const have = new Set([...name, ...words(o.extra ?? '').map(root)]);
-  if (!tokens.every((t) => have.has(t))) return false;
-  if (w.without && words(w.without).filter((x) => !STOP.has(x)).map(root).some((t) => have.has(t))) return false;
-
-  const ask = plain(w.query), title = plain(o.name);
-  if (!ACCESSORY.test(ask)) {
-    // «Чехол для iPhone 17»: наш товар назван только после «для» — значит, это вещь к нему.
-    const at = name.findIndex((t) => tokens.includes(t)), dlya = list.indexOf('для');
-    if (dlya >= 0 && at > dlya && !words(w.query).includes('для')) return false;
-    if (DEVICE.test(ask) && ACCESSORY.test(title)) return false;
-  }
-  if (DEVICE.test(ask) && tokens.some((t) => /\d/.test(t))) {
-    if (name.some((t) => QUALIFIER.has(t) && !tokens.includes(t))) return false;
-  }
-  if (memory) {
-    const text = `${o.name} ${o.extra ?? ''}`;
-    const all = new Set([...text.matchAll(MEMORY)].map((x) => mem(x[1], x[2])));
-    for (const x of text.split(/[^\p{L}\d]+/u)) if (SIZES.has(x)) all.add(x);
-    if (!all.size) for (const x of (o.about ?? '').matchAll(MEMORY)) all.add(mem(x[1], x[2]));
-    if (all.size && !all.has(memory)) return false;
-  }
-  return true;
+/** Товар, разобранный один раз: дальше сверка с тысячами просьб почти бесплатна. */
+export interface ReadyOffer { price: number; name: string[]; have: Set<string>; dlya: number; accessory: boolean; qualifiers: string[]; memories: Set<string> }
+export function readyOffer(o: Offer): ReadyOffer {
+  const list = words(o.name), name = list.map(root);
+  const text = `${o.name} ${o.extra ?? ''}`;
+  const memories = new Set([...text.matchAll(MEMORY)].map((x) => mem(x[1], x[2])));
+  for (const x of text.split(/[^\p{L}\d]+/u)) if (SIZES.has(x)) memories.add(x);
+  if (!memories.size) for (const x of (o.about ?? '').matchAll(MEMORY)) memories.add(mem(x[1], x[2]));
+  return {
+    price: o.price, name, have: new Set([...name, ...words(o.extra ?? '').map(root)]), dlya: list.indexOf('для'),
+    accessory: ACCESSORY.test(plain(o.name)), qualifiers: name.filter((t) => QUALIFIER.has(t)), memories,
+  };
 }
+export interface ReadyWanted { tokens: string[]; memory: string | null; without: string[]; accessory: boolean; device: boolean; model: boolean; dlya: boolean }
+export function readyWanted(w: Pick<Wanted, 'query' | 'memory' | 'without'>): ReadyWanted {
+  const { tokens, memory } = parseWanted(w.query, w.memory);
+  const ask = plain(w.query), device = DEVICE.test(ask);
+  return {
+    tokens, memory, without: w.without ? words(w.without).filter((x) => !STOP.has(x)).map(root) : [], accessory: ACCESSORY.test(ask),
+    device, model: device && tokens.some((t) => /\d/.test(t)), dlya: words(w.query).includes('для'),
+  };
+}
+export function fits(w: ReadyWanted, maxPrice: number | null | undefined, o: ReadyOffer): boolean {
+  if (!w.tokens.length || !(o.price > 0)) return false;
+  if (maxPrice && o.price > maxPrice) return false;
+  if (!w.tokens.every((t) => o.have.has(t)) || w.without.some((t) => o.have.has(t))) return false;
+  if (!w.accessory) {
+    // «Чехол для iPhone 17»: наш товар назван только после «для» — значит, это вещь к нему.
+    if (o.dlya >= 0 && !w.dlya && o.name.findIndex((t) => w.tokens.includes(t)) > o.dlya) return false;
+    if (w.device && o.accessory) return false;
+  }
+  if (w.model && o.qualifiers.some((t) => !w.tokens.includes(t))) return false;
+  return !(w.memory && o.memories.size && !o.memories.has(w.memory));
+}
+export const matches = (w: Wanted, o: Offer): boolean => fits(readyWanted(w), w.maxPrice, readyOffer(o));
 
 /** Одинаковые просьбы одного человека («айфон 17 про 256», «iPhone 17 Pro 256 ГБ») — один ключ. */
 export function wantedKey(query: string, memory: string | null, productId?: string | null): string {

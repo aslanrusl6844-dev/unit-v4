@@ -27,7 +27,7 @@ const table = (n: string, join?: (r: Row, inc: Row) => Row) => {
   db[n] = [];
   const out = (r: Row, a: Row) => ({ ...r, ...(a.include && join ? join(r, a.include) : {}) });
   return {
-    findMany: async (a: Row = {}) => db[n].filter((r) => hit(r, a.where)).map((r) => out(r, a)),
+    findMany: async (a: Row = {}) => { let l = db[n].filter((r) => hit(r, a.where)); if (a.cursor) l = l.slice(l.findIndex((r) => r.id === a.cursor.id) + 1); return l.slice(0, a.take ?? l.length).map((r) => out(r, a)); },
     findFirst: async (a: Row = {}) => { const r = db[n].find((x) => hit(x, a.where)); return r ? out(r, a) : null; },
     findUnique: async (a: Row) => { const r = db[n].find((x) => hit(x, a.where)); return r ? out(r, a) : null; },
     count: async (a: Row) => db[n].filter((r) => hit(r, a.where)).length,
@@ -174,6 +174,13 @@ test('связь пропала — повторим, скрытый товар 
   db.showcase.push({ id: 'v', published: true }); db.link.push({ showcaseId: 'v', productId: '2' });
   down = true; await R.checkReminders(noon); assert.equal(pushes.length, 0);
   down = false; await R.checkReminders(new Date(+noon + 11 * 60_000)); assert.equal(pushes.length, 1);
+});
+test('тысячи просьб: доходят до всех, каждому по одному уведомлению', async () => {
+  for (let i = 0; i < 2300; i++) { const phone = `7702${String(i).padStart(7, '0')}`; db.token.push({ phone, token: `ExponentPushToken[${phone}]` }); db.rem.push({ id: `r${String(i).padStart(6, '0')}`, phone, query: i % 2 ? 'айфон 17' : 'чайник', key: 'k', removedAt: null, createdAt: new Date() }); }
+  good('1', 'iPhone 17');
+  const r = await R.checkReminders(noon);
+  assert.deepEqual([r.reminders, r.pushed, pushes.length, new Set(pushes.map((p) => p.to)).size], [2300, 1150, 1150, 1150]);
+  await R.checkReminders(new Date(+noon + 3600_000)); assert.equal(pushes.length, 1150);
 });
 test('«Двор»: только рядом с покупателем', async () => {
   await call('POST', '', { query: 'хлеб', lat: 43.2327, lng: 76.833 }, A);

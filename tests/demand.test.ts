@@ -11,9 +11,12 @@ const events: Row[] = [
   { query: 'чайник', city: null, resultsCount: 1, createdAt: now }, { query: 'крем', city: 'Талдыкорган', resultsCount: 2, createdAt: now },
 ];
 const product = (id: string, name: string, stock: number): Row => ({ id, sku: id, kaspiSku: id, name, shopStock: stock, shopPrice: 100, shopImages: [], shopActive: true });
+/** Как groupBy у Prisma: одинаковые строки — одна, с числом и последней датой. */
+const grouped = (list: Row[], by: string[]) => [...list.reduce((m, x) => { const k = JSON.stringify(by.map((f) => x[f] ?? null)); const o = m.get(k) ?? { ...Object.fromEntries(by.map((f) => [f, x[f] ?? null])), _count: { _all: 0 }, _max: { createdAt: x.createdAt } }; o._count._all++; return m.set(k, o); }, new Map<string, Row>()).values()];
 const stub: Row = {
-  shopEvent: { findMany: async () => events },
+  shopEvent: { groupBy: async () => grouped(events, ['query', 'city', 'resultsCount']) },
   demandAsk: {
+    groupBy: async () => grouped(asks, ['source', 'product', 'city', 'found']),
     findMany: async (a: Row) => asks.filter((x) => (!a.where.client || x.client === a.where.client) && x.createdAt >= a.where.createdAt.gte),
     findFirst: async () => asks[0] ?? null,
     create: async (a: Row) => { asks.push({ createdAt: new Date(), ...a.data }); return a.data; },
